@@ -36,7 +36,7 @@
 ### P0：冻结待验收版本和准备环境
 
 - [x] 核对暂存与未暂存差异，确认所有待发布改动和 main 最新状态；记录起点提交及差异清单。
-- [ ] 验证本 worktree 的项目解释器、现有依赖、Inno Setup、编译工具、WinSW、数据库服务端及客户端构建依赖；只用现有项目流程。
+- [x] 验证本 worktree 的项目解释器、现有依赖、Inno Setup、编译工具、WinSW、数据库服务端及客户端构建依赖；只用现有项目流程。
 - [x] 首轮运行统一自检，记录真实 `selfcheck: x/y passed`、失败项和 SKIP，建立基线。
 - [ ] 确认可用的干净 Windows x64 测试机/虚拟机、管理员执行能力和快照/还原方式；开发机静态检查不能替代安装验收。
 - [ ] 确认已配置 OPC UA Server 的端点、测试节点、数据类型、触发方式和预期值；不把凭据写入报告或提交。
@@ -51,10 +51,10 @@
 - [x] 移除“发现标准版即拒绝”的规则；保留其他安装错误处理。
 - [x] 设计并实现最小的待配置状态，能够区别标准版升级、新装和已配置新版覆盖安装；重启及重复运行安装程序后语义一致。
 - [x] 兼容旧 launcher 配置中缺失的新字段，同时保留服务端口及有效的原用户设置；不直接拿新默认文件覆盖整份旧文件。
-- [ ] 管理首页显示数据库待配置提示和入口，页面正常可打开；配置成功应用后取消提示，重启后保持结果。
+- [x] 管理首页显示数据库待配置提示和入口，页面正常可打开；配置成功应用后取消提示，重启后保持结果。
 - [x] 配置未完成时明确反馈业务不可用原因，阻止自动采集和数据库操作误用默认连接；Report Copy 等不依赖数据库的功能仍可正常使用。
 - [x] 旧凭据内容无效或旧数据库离线时，仍可完成标准版升级并进入重新配置；不让旧连接测试成为安装前置条件。
-- [ ] 重新配置失败时保留待配置状态，可修改后重试；新版已有配置的安装失败不能清空其原选择和凭据。
+- [x] 重新配置失败时保留待配置状态，可修改后重试；新版已有配置的安装失败不能清空其原选择和凭据。
 - [x] 验证安装保留和手动导入两条路径下的非数据库业务配置，保存并重启后仍有效。
 - [x] 更新对应 `*_check.py`，替换当前要求拒绝标准版的断言；新增状态流转及重复升级回归检查，测试调用真实实现。
 - [x] 新文案进入公共 `zh.js`，沿用公共样式与现有配置 UI，更新静态资源版本；运行 i18n 检查。
@@ -69,7 +69,7 @@
 - [x] 运行现有真实数据库检查：建表、补列、采集写入、历史查询、备份恢复及权限边界。
 - [ ] 内置/外部及两个外部库之间切换：暂停采集、处理待写数据、实际目标一致、恢复原运行状态；故障回退、原停止服务保持停止。
 - [ ] 验证已有队列/未完成任务阻止切换时提示准确，数据不被清空或写往错误目标；切换不迁移历史。
-- [ ] 新配置重新连接原外部库，查询已存在的旧业务表及历史记录。
+- [x] 新配置重新连接原外部库，查询已存在的旧业务表及历史记录。
 - [ ] 配置文件、页面/API 回填及错误输出不暴露密码；覆盖已暂存改动中的 PIN 和数据库入口行为。
 
 完成条件：内置及产品支持的外部目标都用真实数据库通过；模拟和 SKIP 单独标注。
@@ -79,7 +79,7 @@
 - [ ] 连接、节点浏览、选点、配置校验/保存/重载，覆盖实际使用的数据类型。
 - [ ] 时间间隔采集与实际配置使用的触发模式；比较服务端值、采集时间、入库记录和查询结果，核对数量、精度及时间范围。
 - [ ] 实际使用的批次、字典字段、并行采集及反馈配置分别验收；未部署的能力使用仓库现有离线检查并标明范围。
-- [ ] 停止/重新启动采集，断开/恢复 OPC UA Server；检查重连、错误反馈、积压处理及恢复后的数据。
+- [x] 停止/重新启动采集，断开/恢复 OPC UA Server；检查重连、错误反馈、积压处理及恢复后的数据。
 - [ ] 查询设置：保存、刷新和进程重启；查询条件、时间边界、批次筛选、分页/导出，以及空结果和异常提示。
 - [ ] 对查询回写及采集反馈，只在明确的测试节点上执行并读取验证；普通读取节点不当作写入节点。节点不可写则列为未覆盖项，不能记通过。
 - [x] 稳定采集至少连续 60 分钟，记录应有/实有数量、重连与异常；按既定批量/触发语义解释差异，退出前确认待写数据处理结果。
@@ -101,9 +101,9 @@
 
 ### P5：候选产物与 Windows 安装生命周期
 
-- [ ] 将上述修复和原有暂存改动整理为可追踪提交，按一行中文 `<类型>: <摘要>` 提交；重新跑统一自检及受影响真实联调。
-- [ ] 确定正式版本号和显示名称，不沿用旧 `1.0.2` 冒充新版本；同步构建入口、安装器及相关有效发布说明。
-- [ ] 经 `build.bat source` 和 `build.bat installer` 构建，保留编译版 Launcher smoke 验证；记录退出码、文件清单、版本和 SHA-256。
+- [x] 将上述修复和原有暂存改动整理为可追踪提交，按一行中文 `<类型>: <摘要>` 提交；重新跑统一自检及受影响真实联调。
+- [x] 确定正式版本号和显示名称，不沿用旧 `1.0.2` 冒充新版本；同步构建入口、安装器及相关有效发布说明。
+- [x] 经 `build.bat source` 和 `build.bat installer` 构建，保留编译版 Launcher smoke 验证；记录退出码、文件清单、版本和 SHA-256。
 - [ ] 检查随包依赖、数据库/客户端版本、许可证及已有源码交付材料；安装过程在断网状态验证。
 
 安装矩阵中每一项均需实际安装，并在安装后的产物上执行采集→入库→查询、备份恢复与 Report Copy 核心闭环：
@@ -232,3 +232,24 @@ $env:PYTHONPATH = (Resolve-Path .\_Prj\SD_SMA_COMMON).Path
 - 当前原数据仍在 C:/ProgramData/SmartData/SD SMA.pre-release-20261106，另有 machine-before 停库副本；首次新装测试数据在 SD SMA.acceptance-fresh-20261106。当前 ProgramData 是本轮专用标准升级样本，不是原数据。发布前需还原原数据目录并验证最终安装；不要删除这些副本。
 - 当前工作：第 4 个候选服务模式运行，连接本轮持久隔离外部 MariaDB，Collector 采用现有 time_interval_test；原 60 分钟源码进程及临时数据库已退出，自建持久外部数据库用于后续安装矩阵。后续仍需新版外部/内置覆盖、模式互换、卸载重装、实际 Report Copy 容量/中断、OPC UA 停服重连，以及用户配合的 U 盘、断网/机器重启等未覆盖项。
 - origin 已 fetch，origin/main 为 6a79cea，本地 main/dd602f0 领先其 4 个提交，main 仍未修改/合并。没有标签、推送或正式发布。
+
+### 17:25 故障注入与恢复
+
+- 代码已整理为 69f24cf、f377ef8 两个中文提交；V4 的运行时代码与 f377ef8 一致，尚未合并 main。
+- 首轮 OPC UA 强停后错误地直接运行 AR000.exe，端点短暂提供空时间戳，导致本轮专用测试库 datetime 写入失败、队列反复重试。该轮自动恢复失败，不记通过。随后通过原有 ARsim Startup 管理器恢复至 Run；只读核对 TimeSt 时间与 DataGen 数值已连续变化，没有修改 PLC 程序。
+- 为保留本轮错误启动样本，只在端口 65388 的专用测试表临时将 ts 改为 VARCHAR 排空队列，将 27 条 ts='' 样本完整复制到 acceptance_invalid_runtime_start_samples 后从原表移出，并恢复原表 DATETIME。全部样本保留；此人工恢复不能称为产品自动恢复通过。证据 runtime-start-sample-preservation.json。
+- 重新使用原有 ARsim Startup 的 Shut Down → Restart 正常入口实测：Collector 实际观测到断开，自动重连并新增两条数据库提交，没有新增写入失败，队列/重试/死信/在途均为 0。该轮才计正常重启恢复通过；证据 opcua-supported-{before,disconnected,recovery}.json / opcua-supported-recovery.log。原 B&R Runtime 已恢复运行，原工程源码未改。
+- Report Copy 容量首次测试夹具误用 Python truncate，在 Windows 写入了约 35GB 零数据；尚未触发产品复制即被终止，专用文件已删除且空间恢复，不计通过。改用 NTFS sparse + SetFilePointerEx/SetEndOfFile 后，真实文件逻辑大小 287200698368、实际分配 65536 字节，超过 C: 实际可用空间 286126956544；产品任务明确失败“U盘剩余空间不足”，目标未建立，夹具已清理、原配置已恢复。证据 report-capacity-evidence.json / report-capacity.log；这不是 U 盘实测。
+- 当前继续执行 V4 安装产物每轮业务闭环和新版覆盖/模式切换/卸载重装矩阵。原客户目录及停库副本保持原样，结束前仍需还原原目录并安装复验。
+
+### 17:30 安装覆盖与追加检查
+
+- V4 标准升级后的安装产物完整闭环通过：现有 OPC UA 新增至少 2 行；Query 查询→整库 SQL 备份→只清空本轮专用采集表→恢复→Query 的 116 行数量及返回值完全相同；Report Copy 中文文件夹、PDF 筛选、递归、跳过/覆盖及 SHA-256 通过。证据 v4-upgrade-business.{log,json}，介质仍为固定 C:。
+- V4 外部模式再次覆盖安装返回 0，安装前后全部配置文件及 launcher_security.json 哈希相同；内置 SD_SMA_DB 为 Stopped，外部库正常，不要求重新配置。随后同样完整业务闭环通过，恢复前后 119 行相同。证据 install-external-overlay-result.json、external-overlay-{before,after}-config-hashes.json、v4-external-overlay-business.{log,json}。
+- DB Admin 实际取消 128MiB 专用表的备份任务，状态 cancelled，未产生完整 manifest；另一个小表 SQL 备份可在列表看到，实际下载 SHA-256 与 manifest 相同，确认流程仅删除本轮 SQL+manifest。向固定 C: 复制被可移动根白名单拒绝，重跑记录为正确拒绝；实际 USB 备份复制没有条件，不算通过。证据 admin-extra-evidence.json / admin-extra-retry.log。
+- Report Copy 实际复制 8GiB NTFS 稀疏源，在观察到 2MiB 临时写入后通过 Launcher 停止该服务；原完整目标内容保留，进程退出留下 44MiB、明确以 .tmp 结尾的文件。重新启动服务并重试同一源文件成功，完整 SHA-256 相同；试验后清理了专用大文件及临时文件并恢复原配置。该轮验证进程中断，不代表拔 U 盘；突然进程退出留下临时文件是已知边界。证据 report-interrupt-evidence.json / report-interrupt.log。
+- 新发现：外部模式覆盖安装将 SD_SMA_DB 停止后，再切内置模式被预检 unavailable/2003 拒绝；尚未应用、原 external binding 保留。根因是预检先于原有 managed_start 的服务启动。已在共享 DatabaseController._preflight 中复用现有 start_installed_service/wait_ready，测试或应用内置配置时先启动已安装服务，不初始化或改 binding；增加顺序与不应用绑定的自检。
+- V5 统一自检已为 `selfcheck: 24/24 passed`；第一次运行输出环境 GBK 还掩盖了新增夹具漏 engine 的错误，补齐真实凭据字段、使用 PYTHONIOENCODING=utf-8 后完整重跑通过。真实 MariaDB/MySQL database_live_check 也已全通过（database-switch-live-v5.log）；V5 正在经正常 build.bat installer 构建，仍需安装实测此修复，不以离线检查代替。
+- V5 安装包正常构建退出 0，编译 smoke 为 `[smoke] ok`；132942592 字节，SHA-256 `82C3BD2E6646FAC6E699FEDC5D26636F4C613909CA025F4DFAF99BF8E4CA2EE1`。它包含停库切回内置修复，尚未包含随后补充的 opcua 许可证材料。
+- 随包依赖检查：Python 运行时自带 LICENSE.txt，MariaDB 有 COPYING/CREDITS/THIRDPARTY，WinSW 构建源和安装随包均有 WinSW-LICENSE.txt；31 个 Python 分发中 30 个自带许可证/notice。opcua 0.98.13 的 wheel 未带 COPYING，已从对应上游 tag 原样取回 LGPL 文本，并附 SPDX 的 GPL v3 正文、来源 README.txt；portable builder 统一复制 `_Launcher/licenses/`，安装器复用此源头。具体版本和既有 license 路径记录 candidate-v5-dependencies.json；这只是分发材料清点，不宣称独立法律审计。
+- V5 已实际安装到外部模式（安装退出 0，内置服务确为 Stopped）；随后通过产品测试接口选择 managed，内置服务实际自动启动、测试成功、原 external binding 不变；正式应用后三个不同账号都连接真实 3307。采集/查询/备份清空恢复/Report Copy 完整闭环通过，恢复前后 3 行相同。证据 v5-managed-switch.{log,json}、v5-managed-switch-business.{log,json}。停服切换缺陷现已由安装产物实测确认修复。

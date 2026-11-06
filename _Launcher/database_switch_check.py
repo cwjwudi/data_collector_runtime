@@ -195,11 +195,44 @@ def check_switch(directory):
     print('PASS real apply/supervisor/store: candidate failure, busy, memory backlog, start failure, rollback failure, stopped service')
 
 
+def check_stopped_managed_service(directory):
+    class ManagedBoundary:
+        ready = False
+
+        def credentials(self):
+            return {name: dict(engine='mysql', host='127.0.0.1', port=3307, database='sd_sma', username=name,
+                               password='test-only', managed_storage=True) for name in DATABASE_SERVICES}
+
+        def start_installed_service(self):
+            self.started = True
+
+        def wait_ready(self, credential, timeout):
+            assert self.started and credential['managed_storage'] and timeout == 5
+            self.ready = True
+
+    store = LauncherSecurityStore(directory / 'stopped-managed-security.json')
+    store.disable_pin()
+    original = store.path.read_bytes()
+    managed = ManagedBoundary()
+    supervisor = SimpleNamespace(status=lambda: {'services': [dict(name='db_admin', state='stopped')]})
+    controller = DatabaseController(store, supervisor, directory, directory, managed)
+
+    def connected(credential, required):
+        assert managed.ready, 'Connection test ran before the stopped managed service was ready'
+        return dict(ok=True)
+
+    with patch('launcher_database.connection_preflight', side_effect=connected):
+        assert controller.test({'mode': 'managed'})['ok']
+    assert store.path.read_bytes() == original
+    print('PASS managed preflight starts the installed service before testing, without applying a binding')
+
+
 def main():
     with TemporaryDirectory() as temporary:
         directory = Path(temporary)
         asyncio.run(check_drain(directory))
         check_switch(directory)
+        check_stopped_managed_service(directory)
     print('database_switch_check: all assertions passed')
 
 

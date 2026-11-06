@@ -155,6 +155,9 @@ class DatabaseController:
                     target=self._target(credentials['collector_web']))
 
     def _preflight(self, credentials: dict) -> dict:
+        if self.managed and credentials['collector_web'].get('managed_storage'):
+            self.managed.start_installed_service()
+            self.managed.wait_ready(credentials['collector_web'], timeout=5)
         results = {name: connection_preflight(credentials[name], REQUIRED[name]) for name in DATABASE_SERVICES}
         admin = next(row for row in self.supervisor.status()['services'] if row['name'] == 'db_admin')
         if admin['state'] == 'running':
