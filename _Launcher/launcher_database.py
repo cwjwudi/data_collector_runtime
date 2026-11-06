@@ -183,7 +183,8 @@ class DatabaseController:
         if any(before[name]['state'] not in ('running', 'stopped', 'failed') for name in DATABASE_SERVICES):
             raise RuntimeError('服务正在启动或停止，请稍后重试')
         running = [name for name in DATABASE_SERVICES if before[name]['pid']]
-        requested = [name for name in DATABASE_SERVICES if before[name]['desired_running']] if self.security.database_configuration_required else running
+        initial_configuration = self.security.database_configuration_required
+        requested = [name for name in DATABASE_SERVICES if before[name]['desired_running']] if initial_configuration else running
         snapshot = self.security.database_snapshot()
         collector = None
         paused = []
@@ -205,7 +206,7 @@ class DatabaseController:
                     raise RuntimeError('旧库待写或死信任务尚未清空，请恢复旧库并处理完成后重试')
             if collector_pending_outboxes(self.collector_dir, self.collector_cwd):
                 raise RuntimeError('旧库持久化任务尚未完成，未切换数据库')
-            self.supervisor.database_hold(True)
+            self.supervisor.database_hold(True, initial_configuration=initial_configuration)
             stopped = True
             self.supervisor.stop_for_database(list(DATABASE_SERVICES))
             self.security.apply_database_binding(binding, credentials['collector_web'] if binding['mode'] == 'external' else None)
@@ -219,7 +220,7 @@ class DatabaseController:
         except Exception as error:
             rollback = dict(ok=True, services={})
             try:
-                if resuming and 'collector_web' in running:
+                if resuming and 'collector_web' in requested:
                     drained = self.rpc('collector_web', 'pause')
                     if drained.get('outboxes') or any(drained['storage'].get(key, 0) for key in
                             ('queue_size', 'retry_queue_size', 'dead_letter_queue_size',

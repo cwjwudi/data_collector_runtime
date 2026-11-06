@@ -18,6 +18,7 @@
 - 安装时可选择注册为 Windows 服务或手动启动。
 - 修复 Report Copy 选择文件夹时未遵守“包含子目录”选项，以及复制失败遗留临时文件的问题。
 - 修复查询条件 API 保存到已停用 View 层后丢失的问题；该接口现在必须指定 group，按分组保存并在重启后保留。
+- 首次应用数据库后恢复已保存的自动采集策略；正常停止采集保留存储状态与待写任务检查。
 
 候选安装包：`SD_SMA_Setup_1.1.0.exe`，构建后位于 `_Build/SD_SMA_Installer_Package/`。逐项实测结果及未覆盖项见 `_Prj/SD_SMA_DB_ADMIN/docs/main_release_acceptance_plan.md`；全部必测项通过前不视为正式发布。
 

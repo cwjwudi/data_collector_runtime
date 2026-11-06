@@ -18,6 +18,7 @@ from launcher_database import DatabaseController
 from launcher_security import LauncherSecurityStore, DATABASE_SERVICES
 from launcher_supervisor import ServiceSupervisor
 from sd_sma_launcher import service_with_launcher_credential
+from web_config.collector_host import CollectorHost
 
 
 async def check_drain(directory):
@@ -43,8 +44,45 @@ async def check_drain(directory):
         if persistent:
             assert any(pending_outbox(directory / 'outbox.db').values())
             processor.persistent_store.close()
+        else:
+            await check_host_stop(processor, directory)
         db.disconnect()
     print('PASS real storage: memory and persistent queues drain to old SQLite; failures retain rows')
+
+
+async def check_host_stop(processor, directory):
+    class RuntimeBoundary:
+        def __init__(self, *args, **kwargs):
+            self.storage_processor = processor
+            self.running = False
+
+        async def initialize(self):
+            return True
+
+        async def start(self):
+            self.running = True
+            while self.running:
+                await asyncio.sleep(.01)
+
+        async def stop(self):
+            self.running = False
+
+    (directory / 'host.json').write_text('{}', encoding='utf-8')
+    host = CollectorHost()
+    with patch('web_config.collector_host.DataCollectionSystem', RuntimeBoundary):
+        await host.start('host.json', directory)
+        for _ in range(100):
+            if host.phase == 'running':
+                break
+            await asyncio.sleep(.01)
+        await host.stop()
+        assert host.database_state()['storage']['retry_queue_size'] > 0
+        try:
+            await host.start('host.json', directory)
+        except RuntimeError as error:
+            assert '上次采集仍有内存待写任务' in str(error)
+        else:
+            raise AssertionError('Normal host stop discarded failed in-memory rows')
 
 
 class Process:
@@ -83,6 +121,8 @@ def check_switch(directory):
         def start(service):
             name = service['name']
             credential = store.credential_for_service(name)
+            if name == 'collector_web' and fault.startswith('unconfigured'):
+                assert service['env']['SD_SMA_DATABASE_SWITCH_HOLD'] == 'initial'
             if fail_start and name == 'query_web' and (credential['database'] == 'new_db' or fault == 'rollback'):
                 raise RuntimeError('injected process start failure')
             runtime[name] = DatabaseController._target(credential) if credential else None

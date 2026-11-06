@@ -90,7 +90,7 @@ class CollectorHost:
         self._phase = "idle"
         self._last_error: Optional[str] = None
         self._log_handler = RingBufferLogHandler()
-        self._database_hold = os.getenv('SD_SMA_DATABASE_SWITCH_HOLD') == '1'
+        self._database_hold = os.getenv('SD_SMA_DATABASE_SWITCH_HOLD') in ('1', 'initial')
         self._database_release = asyncio.Event()
         if not self._database_hold:
             self._database_release.set()
@@ -162,7 +162,6 @@ class CollectorHost:
                     await sys_obj.start()
                 except asyncio.CancelledError:
                     if sys_obj is not None:
-                        self._last_storage = sys_obj.storage_processor
                         sys_obj.running = False
                     raise
                 except Exception as exc:  # noqa: BLE001
@@ -171,6 +170,7 @@ class CollectorHost:
                 finally:
                     self._phase = "stopping"
                     if sys_obj is not None:
+                        self._last_storage = sys_obj.storage_processor
                         try:
                             await sys_obj.stop()
                         except Exception:

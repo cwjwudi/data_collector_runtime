@@ -160,11 +160,12 @@ class ServiceSupervisor:
             if should_restart:
                 self.command(name, "restart")
 
-    def database_hold(self, enabled: bool) -> None:
+    def database_hold(self, enabled: bool, *, initial_configuration: bool = False) -> None:
         with self._lock:
             for name in ('collector_web', 'db_admin'):
                 item = self._require(name)
-                item.config['env'] = {**item.config.get('env', {}), 'SD_SMA_DATABASE_SWITCH_HOLD': '1' if enabled else ''}
+                hold = 'initial' if enabled and initial_configuration and name == 'collector_web' else '1' if enabled else ''
+                item.config['env'] = {**item.config.get('env', {}), 'SD_SMA_DATABASE_SWITCH_HOLD': hold}
 
     def database_configuration_required(self, enabled: bool) -> None:
         with self._lock:

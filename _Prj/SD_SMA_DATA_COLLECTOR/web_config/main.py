@@ -61,7 +61,8 @@ opcua_browser = OpcUaBrowserService()
 
 
 async def _auto_start_collector() -> None:
-    if os.getenv('SD_SMA_DATABASE_SWITCH_HOLD') == '1':
+    hold = os.getenv('SD_SMA_DATABASE_SWITCH_HOLD')
+    if hold == '1':
         return
     host = get_collector_host()
     try:
@@ -75,7 +76,8 @@ async def _auto_start_collector() -> None:
         delay = int(settings.get("auto_start_delay_seconds", 3) or 0)
         if delay > 0:
             await asyncio.sleep(delay)
-        await host.start(filename, collector_config_dir)
+        # First configuration honors startup policy, but collection waits for database verification/release.
+        await host.start(filename, collector_config_dir, internal=hold == 'initial')
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001

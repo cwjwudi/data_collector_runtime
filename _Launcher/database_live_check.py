@@ -91,10 +91,9 @@ def run(maria_home, mysql_home):
         store.upsert_credential(credential_a)
         store.upsert_credential(credential_b)
         store.upsert_credential(root_credential)
-        store.apply_database_binding(dict(mode='external', external_credential_id='external-a'))
         config = json.loads((ROOT / '_Launcher/launcher_config.json').read_text(encoding='utf-8'))
         config.update(python=str(ROOT / '.venv/Scripts/python.exe'), auto_install_missing=False, open_browser=False)
-        config['managed_database'] = dict(enabled=True, port=free_port(), database='sd_sma')
+        config['managed_database'] = dict(enabled=True, port=free_port(), database='sd_sma', configuration_required=True)
         config['management']['port'] = management_port = free_port()
         for service in config['services']:
             source = ROOT / service['cwd']
@@ -117,12 +116,14 @@ def run(maria_home, mysql_home):
             database=dict(type='mysql', name='ignored', data_groups=['Data_Switch']),
             persistent_queue=dict(enabled=True, path=str(data / 'test-outbox.db')))
         (collector_dir / 'switch.json').write_text(json.dumps(collector_config), encoding='utf-8')
+        (collector_dir / '.collector_runtime_settings.json').write_text(json.dumps(dict(
+            auto_start_enabled=True, auto_start_config='switch.json', auto_start_delay_seconds=0)), encoding='utf-8')
         env = dict(os.environ, SD_SMA_LAUNCHER_DIR=str(package / '_Launcher'), SD_SMA_DATA_ROOT=str(data),
                    PYTHONIOENCODING='utf-8', PYTHONPATH=str(ROOT / '_Prj/SD_SMA_COMMON'))
         for key in list(env):
             if key.startswith('SD_SMA_DB_') or key in ('SD_SMA_MANAGED_DATABASE', 'SD_SMA_DATABASE_SWITCH_HOLD'):
                 del env[key]
-        def start_launcher():
+        def start_launcher(*, pending=False):
             log = stack.enter_context((directory / f'launcher-{time.time_ns()}.log').open('wb'))
             process = subprocess.Popen(['cmd', '/c', str(ROOT / 'start.bat'), '--config', str(config_path), '--no-browser'],
                                        cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -131,7 +132,12 @@ def run(maria_home, mysql_home):
             while time.monotonic() < deadline:
                 try:
                     status = call(management_port, '/api/launcher/status')
-                    if all(item['state'] == 'running' for item in status['services']):
+                    ready = all(item['state'] == 'running' for item in status['services'])
+                    if pending:
+                        ready = status['security']['database_configuration_required'] and all(
+                            item['state'] == 'running' if item['name'] == 'report_copy' else item['pid'] is None
+                            for item in status['services'])
+                    if ready:
                         return process
                 except (OSError, ValueError):
                     pass
@@ -140,8 +146,24 @@ def run(maria_home, mysql_home):
                 time.sleep(0.2)
             stop_launcher(process)
             raise AssertionError('Isolated launcher did not become ready; inspect its temporary log')
-        launcher = start_launcher()
+        launcher = start_launcher(pending=True)
         try:
+            collector_port = next(row['port'] for row in config['services'] if row['name'] == 'collector_web')
+            result = call(management_port, '/api/launcher/database/apply', dict(
+                mode='external', external_credential_id='external-a', credential=credential_a))
+            assert result['ok'], result
+            for _ in range(200):
+                state = call(collector_port, '/api/collector/status')
+                if state['phase'] == 'running' and state['task_active']:
+                    break
+                time.sleep(.1)
+            assert state['phase'] == 'running' and state['snapshot']['opcua']['all_connected'], state
+            call(collector_port, '/api/collector/startup-settings', dict(
+                auto_start_enabled=False, auto_start_config='switch.json', auto_start_delay_seconds=0))
+            call(collector_port, '/api/collector/stop', {})
+            for credential in (credential_b, root_credential):
+                call(management_port, '/api/launcher/credentials', credential)
+            print('PASS first configuration: no database processes before apply; saved automatic collection policy starts only after verified apply', flush=True)
             assert not (data / 'secrets/managed_database.dpapi').exists()
             current = call(management_port, '/api/launcher/database')
             assert current['binding']['external_credential_id'] == 'external-a'
