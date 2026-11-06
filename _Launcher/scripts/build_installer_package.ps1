@@ -1,7 +1,7 @@
 ﻿param(
     [string]$OutputDir = "",
     [string]$Python = "",
-    [string]$Version = "1.0.2",
+    [string]$Version = "1.1.0",
     [string]$PipIndexUrl = "https://pypi.tuna.tsinghua.edu.cn/simple",
     [string]$PipTrustedHost = "pypi.tuna.tsinghua.edu.cn",
     [string]$HttpProxy = "",
@@ -271,7 +271,7 @@ New-Item -ItemType Directory -Force -Path $NuitkaOutput | Out-Null
     --include-package=psutil `
     --include-package=sqlite3 `
     --company-name=SmartData `
-    --product-name="SD SMA Managed Database Runtime" `
+    --product-name="SD SMA Runtime" `
     --file-description="SD SMA Unified Launcher" `
     --file-version=$Version `
     --product-version=$Version `
@@ -305,6 +305,7 @@ Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Manage-SD_SMA-Database
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\tools\WinSW-LICENSE.txt") -Destination $PackageService -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\SD_SMA_Service.xml") -Destination $PackageService -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Initialize-SD_SMA.ps1") -Destination $PackageService -Force
+Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Update-SD_SMA-LauncherConfig.ps1") -Destination $PackageService -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Install-SD_SMA-Service.ps1") -Destination $PackageService -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Start-SD_SMA.ps1") -Destination $PackageService -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Reset-SD_SMA-LauncherPin.ps1") -Destination $PackageService -Force
@@ -361,7 +362,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed."
 }
 
-$InstallerExe = Join-Path $InstallerOutput "SD_SMA_ManagedDB_Setup_$Version.exe"
+$InstallerExe = Join-Path $InstallerOutput "SD_SMA_Setup_$Version.exe"
 if (-not (Test-Path -LiteralPath $InstallerExe)) {
     throw "Installer output not found: $InstallerExe"
 }

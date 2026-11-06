@@ -1071,7 +1071,7 @@ class ConfigManager:
             resolved.append(item)
         return resolved
 
-    def describe_query_conditions(self, view_name: str) -> dict[str, Any]:
+    def describe_query_conditions(self, view_name: str, group: str) -> dict[str, Any]:
         """配置页读取：未保存过 query_conditions 时带回旧批次号来源，绑定列可先为空。"""
         config = self.get_query_view_config()
         self._validate_query_view_config(config)
@@ -1079,21 +1079,25 @@ class ConfigManager:
         if view_name not in views:
             raise ValueError(f"Unknown view_name: {view_name}")
         view = views[view_name]
-        legacy = "query_conditions" not in view
+        legacy = not self._conditions_explicit(view, group)
         return {
             "view_name": view_name,
+            "group": group,
             "legacy": legacy,
-            "conditions": self.conditions_from_view(view, allow_empty_bind=legacy),
+            "conditions": self.conditions_from_view(view, group, allow_empty_bind=legacy),
         }
 
-    def update_query_conditions(self, view_name: str, conditions: list[dict[str, Any]]) -> list[dict[str, str]]:
+    def update_query_conditions(self, view_name: str, group: str, conditions: list[dict[str, Any]]) -> list[dict[str, str]]:
         config = self.get_query_view_config()
         self._validate_query_view_config(config)
         views = config.get("views", {})
         if view_name not in views:
             raise ValueError(f"Unknown view_name: {view_name}")
         normalized = self.normalize_query_conditions(conditions)
-        views[view_name]["query_conditions"] = normalized
+        group_config = views[view_name].get('per_group', {}).get(group)
+        if not isinstance(group_config, dict):
+            raise ValueError('请先保存查询分组配置')
+        group_config["query_conditions"] = normalized
         self._validate_query_view_config(config)
         self._write_query_view_config(config)
         return normalized

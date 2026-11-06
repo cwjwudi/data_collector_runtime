@@ -108,6 +108,7 @@ class DatabaseController:
                 targets[name] = {'error': str(error)}
         binding = public['database_binding']
         return dict(binding=binding, legacy=binding is None, targets=targets, applying=self.applying,
+                    configuration_required=self.security.database_configuration_required,
                     managed_installed=bool(self.managed), error=public['error'], last_result=self.last_result)
 
     def candidate(self, payload: dict) -> tuple[dict, dict[str, dict]]:
@@ -182,6 +183,7 @@ class DatabaseController:
         if any(before[name]['state'] not in ('running', 'stopped', 'failed') for name in DATABASE_SERVICES):
             raise RuntimeError('服务正在启动或停止，请稍后重试')
         running = [name for name in DATABASE_SERVICES if before[name]['pid']]
+        requested = [name for name in DATABASE_SERVICES if before[name]['desired_running']] if self.security.database_configuration_required else running
         snapshot = self.security.database_snapshot()
         collector = None
         paused = []
@@ -208,10 +210,11 @@ class DatabaseController:
             self.supervisor.stop_for_database(list(DATABASE_SERVICES))
             self.security.apply_database_binding(binding, credentials['collector_web'] if binding['mode'] == 'external' else None)
             changed = True
-            states = self._start_and_verify(running, credentials, collector)
+            self.supervisor.database_configuration_required(False)
+            states = self._start_and_verify(requested, credentials, collector)
             resuming = True
-            self._release(running, collector)
-            states = {name: self.rpc(name) for name in running}
+            self._release(requested, collector)
+            states = {name: self.rpc(name) for name in requested}
             self.last_result = dict(ok=True, stage='complete', services=states, binding=binding)
         except Exception as error:
             rollback = dict(ok=True, services={})
@@ -226,9 +229,13 @@ class DatabaseController:
                     self.supervisor.stop_for_database(list(DATABASE_SERVICES))
                 if changed:
                     self.security.restore_database(snapshot)
+                    self.supervisor.database_configuration_required(self.security.database_configuration_required)
                 if stopped:
-                    old = {name: self.security.credential_for_service(name) for name in DATABASE_SERVICES}
+                    old = {name: self.security.credential_for_service(name) for name in running}
                     rollback['services'] = self._start_and_verify(running, old, collector)
+                    if self.security.database_configuration_required:
+                        for name in requested:
+                            self.supervisor.command(name, 'start')
                 self._release(paused if not stopped else running, collector)
             except Exception:
                 rollback['ok'] = False

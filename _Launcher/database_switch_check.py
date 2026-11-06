@@ -68,13 +68,16 @@ class BoundaryController(DatabaseController):
 
 def check_switch(directory):
     for fault in ('none', 'preflight', 'busy', 'memory', 'start', 'rollback', 'stopped',
-                  'pending', 'processing', 'retry', 'dead_letter'):
+                  'pending', 'processing', 'retry', 'dead_letter', 'unconfigured', 'unconfigured-start'):
         folder = directory / fault
         folder.mkdir()
-        store = LauncherSecurityStore(folder / 'security.json')
+        store = LauncherSecurityStore(folder / 'security.json', database_configuration_required=fault.startswith('unconfigured'))
         old = dict(id='old', host='example.invalid', port=3306, database='old_db', username='root', password='test-only')
-        store.upsert_credential(old)
-        store.apply_database_binding(dict(mode='external', external_credential_id='old'))
+        if store.database_configuration_required:
+            store.disable_pin()
+        else:
+            store.upsert_credential(old)
+            store.apply_database_binding(dict(mode='external', external_credential_id='old'))
         runtime = {}
         fail_start = []
         def start(service):
@@ -89,6 +92,7 @@ def check_switch(directory):
                                        folder / 'services.json', start_process=start,
                                        stop_process=lambda process: setattr(process.process, 'code', 0),
                                        health_check=lambda service: True, poll_interval_seconds=0.005, max_restarts=0)
+        supervisor.database_configuration_required(store.database_configuration_required)
         supervisor.start()
         import time
         for _ in range(100):
@@ -114,27 +118,36 @@ def check_switch(directory):
                 outbox.mark_dead_letter([record_id], 'test-only')
             (folder / 'collector.json').write_text(json.dumps({'persistent_queue': {'enabled': True, 'path': outbox.path}}), encoding='utf-8')
         initial = store.path.read_bytes()
-        if fault in ('start', 'rollback'):
+        if fault in ('start', 'rollback', 'unconfigured-start'):
             fail_start.append(True)
         payload = dict(mode='external', credential=dict(host='example.invalid', port=3308, database='new_db',
                                                        username='operator', password='new-test-only'))
         try:
             with patch('launcher_database.connection_preflight', return_value={'ok': fault != 'preflight'}):
                 result = controller.apply(payload)
-            if fault in ('none', 'stopped'):
+            if fault in ('none', 'stopped', 'unconfigured'):
                 assert result['ok'], result
                 assert store.credential_for_service('collector_web')['database'] == 'new_db'
+                assert not store.database_configuration_required
+                if fault == 'unconfigured':
+                    assert all(row['connected'] for row in result['services'].values())
             else:
                 assert not result['ok'], result
-                assert store.path.read_bytes() == initial, result
-                if fault in ('start', 'rollback'):
-                    assert result['rollback']['ok'] == (fault == 'start'), result
+                assert json.loads(store.path.read_bytes()) == json.loads(initial), result
+                if fault in ('start', 'rollback', 'unconfigured-start'):
+                    assert result['rollback']['ok'] == (fault in ('start', 'unconfigured-start')), result
             states = {row['name']: row for row in supervisor.status()['services']}
             assert states['report_copy']['state'] == 'running'
             if fault == 'stopped':
                 assert not states['query_web']['desired_running'] and states['query_web']['pid'] is None
             if outbox:
                 assert pending_outbox(Path(outbox.path)) == {fault: 1}
+            if fault == 'unconfigured-start':
+                assert store.database_configuration_required
+                fail_start.clear()
+                with patch('launcher_database.connection_preflight', return_value={'ok': True}):
+                    result = controller.apply(payload)
+                assert result['ok'] and len(result['services']) == 3, result
         finally:
             supervisor.shutdown()
             if outbox:

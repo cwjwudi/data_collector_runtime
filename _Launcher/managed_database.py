@@ -85,16 +85,21 @@ class ManagedDatabase:
             stored['ready'] = True
             self._save(stored)
 
-    def credentials(self) -> dict:
+    def credentials(self, *, include_root: bool = False) -> dict:
         stored = self._load()
         if not stored['ready'] or not (self.directory / 'my.ini').is_file():
             raise RuntimeError('Managed database initialization is incomplete; rerun the installer')
-        return {
+        credentials = {
             service: dict(engine='mysql', host='127.0.0.1', port=self.port,
                           database=self.database, username=username,
                           password=stored['passwords'][service], managed_storage=True)
             for service, (username, _) in ACCOUNTS.items()
         }
+        if include_root:
+            credentials['root'] = dict(engine='mysql', host='localhost', port=self.port,
+                                       database=self.database, username='root',
+                                       password=stored['root_password'], managed_storage=True)
+        return credentials
 
     def wait_ready(self, credential: dict, timeout: float = 30) -> None:
         deadline = time.monotonic() + timeout

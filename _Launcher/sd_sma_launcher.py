@@ -1229,7 +1229,8 @@ def main() -> int:
         database_settings = config.get("managed_database", {})
         database = ManagedDatabase(PACKAGE_ROOT, DATA_ROOT, database_settings) if database_settings.get("enabled") else None
         security = LauncherSecurityStore(DATA_ROOT / "secrets" / "launcher_security.json",
-                                         managed_loader=database.credentials if database else None)
+                                         managed_loader=database.credentials if database else None,
+                                         database_configuration_required=bool(database_settings.get('configuration_required')))
         if args.initialize_database or args.check_database:
             if database is None:
                 raise RuntimeError("Managed database is disabled in launcher configuration")
@@ -1275,6 +1276,7 @@ def main() -> int:
             health_check=service_health_once,
         )
         management = config.get("management") if isinstance(config.get("management"), dict) else {}
+        supervisor.database_configuration_required(security.database_configuration_required)
         management_host = NETWORK_HOSTS[network_store.mode]
         management_port = int(management.get("port", 8090))
         network = NetworkAccessController(network_store, supervisor)

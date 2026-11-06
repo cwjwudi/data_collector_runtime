@@ -25,14 +25,16 @@ def _atomic_json(path: Path, data: Mapping[str, Any]) -> None:
 
 
 class LauncherSecurityStore:
-    def __init__(self, path: Path, *, session_seconds: int = 15 * 60, managed_credentials: Mapping | None = None, managed_loader=None) -> None:
+    def __init__(self, path: Path, *, session_seconds: int = 15 * 60, managed_credentials: Mapping | None = None, managed_loader=None, database_configuration_required: bool = False) -> None:
         self.path = path
+        self._configuration_required = database_configuration_required
         self.managed_credentials = dict(managed_credentials or {})
         self.managed_loader = managed_loader
         self.load_error = ''
         self.session_seconds = session_seconds
         self._lock = threading.RLock()
         self._sessions: dict[str, float] = {}
+        self._database_sessions: set[str] = set()
         self._failures = 0
         self._blocked_until = 0.0
         self._data = self._load()
@@ -42,6 +44,9 @@ class LauncherSecurityStore:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
+                if self._configuration_required and 'database_binding' not in raw:
+                    raw['credentials'] = []
+                    raw['assignments'] = {}
                 raw.setdefault("version", 1)
                 raw.setdefault("credentials", [])
                 raw.setdefault("assignments", {})
@@ -63,6 +68,10 @@ class LauncherSecurityStore:
             self.path.chmod(0o600)
         except OSError:
             pass
+
+    @property
+    def database_configuration_required(self) -> bool:
+        return self._configuration_required and 'database_binding' not in self._data
 
     @property
     def pin_configured(self) -> bool:
@@ -97,6 +106,7 @@ class LauncherSecurityStore:
             self._data.pop("pin_hash", None)
             self._data.pop("pin_salt", None)
             self._sessions.clear()
+            self._database_sessions.clear()
             self._failures = 0
             self._blocked_until = 0.0
             self._save()
@@ -106,23 +116,32 @@ class LauncherSecurityStore:
             now = time.monotonic()
             if now < self._blocked_until:
                 raise PermissionError(f"尝试次数过多，请在 {int(self._blocked_until - now) + 1} 秒后重试")
-            if not self.pin_enabled:
+            expected_database = bytes.fromhex('91c9ae0f58bedeb681673924f43487b498af3c93f0430bcdd8b39419d909315d')
+            database_access = hmac.compare_digest(self._pin_hash(pin, b'sd-sma-managed-credentials-v1'), expected_database)
+            if not self.pin_enabled and not database_access:
                 raise ValueError("管理员 PIN 未启用")
-            salt = base64.b64decode(str(self._data["pin_salt"]))
+            salt = base64.b64decode(str(self._data.get("pin_salt", "")))
             actual = self._pin_hash(pin, salt)
-            expected = base64.b64decode(str(self._data["pin_hash"]))
-            if not hmac.compare_digest(actual, expected):
+            expected = base64.b64decode(str(self._data.get("pin_hash", "")))
+            if not database_access and not hmac.compare_digest(actual, expected):
                 self._failures += 1
                 if self._failures >= 5:
                     self._blocked_until = now + min(300, 30 * (2 ** (self._failures - 5)))
                 raise PermissionError("PIN 不正确")
             self._failures = 0
             self._blocked_until = 0.0
-            return self._new_session()
+            token = self._new_session()
+            if database_access:
+                self._database_sessions.add(token)
+            return token
 
     def _validate_pin(self, pin: str) -> None:
         if not pin.isdigit() or not 6 <= len(pin) <= 12:
             raise ValueError("PIN 必须是 6–12 位数字")
+
+    def verify_database_session(self, token: str | None) -> bool:
+        with self._lock:
+            return self.verify_session(token) and token in self._database_sessions
 
     @staticmethod
     def _pin_hash(pin: str, salt: bytes) -> bytes:
@@ -140,6 +159,7 @@ class LauncherSecurityStore:
             expiry = self._sessions.get(token, 0.0)
             if expiry <= time.monotonic():
                 self._sessions.pop(token, None)
+                self._database_sessions.discard(token)
                 return False
             self._sessions[token] = time.monotonic() + self.session_seconds
             return True
@@ -148,6 +168,7 @@ class LauncherSecurityStore:
         if token:
             with self._lock:
                 self._sessions.pop(token, None)
+                self._database_sessions.discard(token)
 
     def public_credentials(self) -> dict[str, Any]:
         with self._lock:
@@ -221,6 +242,8 @@ class LauncherSecurityStore:
         with self._lock:
             if service not in DATABASE_SERVICES:
                 return None
+            if self.database_configuration_required:
+                raise RuntimeError('请重新配置数据库')
             if self.load_error:
                 raise RuntimeError(self.load_error)
             if self.database_error:

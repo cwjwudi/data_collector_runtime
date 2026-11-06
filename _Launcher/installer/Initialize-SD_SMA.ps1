@@ -32,10 +32,7 @@ function Copy-DefaultsIfEmpty {
     }
 }
 
-$launcherConfig = Join-Path $dataRoot "config\launcher\launcher_config.json"
-if (-not (Test-Path -LiteralPath $launcherConfig)) {
-    Copy-Item -LiteralPath (Join-Path $programRoot "_Launcher\launcher_config.json") -Destination $launcherConfig
-}
+& (Join-Path $PSScriptRoot 'Update-SD_SMA-LauncherConfig.ps1') -ProgramRoot $programRoot -DataRoot $dataRoot
 foreach ($name in @("collector", "query_web", "db_admin", "report_copy")) {
     Copy-DefaultsIfEmpty `
         -Source (Join-Path $programRoot "config\$name") `

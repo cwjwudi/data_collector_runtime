@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
   <title>SD SMA 管理中心</title>
   <link rel="stylesheet" href="/common/base.css?v=20261105_02">
-  <link rel="stylesheet" href="/static/styles.css?v=20261105_02">
+  <link rel="stylesheet" href="/static/styles.css?v=20261106_03">
 </head>
 <body class="sd-launcher">
   <div id="securityWarning" class="security-warning hidden">管理员 PIN 未启用：当前网络中的访问者可以执行全部管理操作。</div>
   <div id="databaseConfigError" class="security-warning hidden" role="alert"></div>
+  <div id="databaseConfigurationRequired" class="security-warning hidden" role="alert"><span data-i18n="launcher.database.configurationRequired"></span> <button id="configureDatabase" type="button" data-i18n="launcher.database.configure"></button></div>
   <header>
     <div><h1>SD SMA 管理中心</h1><p id="clock">本机服务管理</p></div>
     <button id="lockButton" class="secondary">管理操作</button>
@@ -89,7 +90,13 @@
           </div>
         </form>
         <pre id="databaseResult" role="status" aria-live="polite"></pre>
-        <a id="databaseAdminLink" target="_blank" rel="noopener" data-i18n="launcher.database.admin"></a>
+        <a id="databaseAdminLink" target="_blank" rel="noopener" data-i18n="launcher.database.admin" hidden></a>
+        <section id="managedCredentialsPanel" hidden>
+          <h3 data-i18n="launcher.database.credentials.title"></h3>
+          <p class="hint" data-i18n="launcher.database.credentials.hint"></p>
+          <button id="managedCredentialsHide" type="button" data-i18n="launcher.database.credentials.hide"></button>
+          <pre id="managedCredentialsResult" role="status" aria-live="polite"></pre>
+        </section>
       </div>
     </section>
 
@@ -129,9 +136,9 @@
   </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/common/zh.js?v=20261105_02"></script>
+  <script src="/common/zh.js?v=20261106_03"></script>
   <script src="/common/i18n.js?v=20261026_01"></script>
-  <script src="/static/app.js?v=20261105_02"></script>
-  <script src="/static/database.js?v=20261105_02"></script>
+  <script src="/static/app.js?v=20261106_03"></script>
+  <script src="/static/database.js?v=20261106_03"></script>
 </body>
 </html>

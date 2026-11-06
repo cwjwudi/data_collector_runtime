@@ -18,9 +18,16 @@ $serviceExe = Join-Path $ProgramRoot '_Service\SD_SMA_DB.exe'
 $launcher = Join-Path $ProgramRoot '_Launcher\SD_SMA_Launcher.exe'
 $installedConfig = Join-Path $dataRoot 'config\launcher\launcher_config.json'
 if (-not $ConfigPath) { $ConfigPath = $installedConfig }
+$standardUpgrade = $false
+if ($Action -eq 'Preflight' -and (Test-Path -LiteralPath $installedConfig)) {
+    $existingJson = Get-Content -LiteralPath $installedConfig -Raw -Encoding UTF8
+    if (-not $existingJson.TrimStart().StartsWith('{')) { throw 'Launcher configuration must be a JSON object.' }
+    $existing = $existingJson | ConvertFrom-Json
+    $standardUpgrade = -not $existing.managed_database.enabled
+}
 $securityPath = Join-Path $dataRoot 'secrets\launcher_security.json'
 $externalMode = $false
-if (Test-Path -LiteralPath $securityPath) {
+if (-not $standardUpgrade -and (Test-Path -LiteralPath $securityPath)) {
     try { $security = Get-Content -LiteralPath $securityPath -Raw -Encoding UTF8 | ConvertFrom-Json }
     catch { throw 'Cannot read database selection. Original credentials were retained; repair launcher_security.json before retrying.' }
     if ($security.PSObject.Properties.Name -contains 'database_binding') {
@@ -30,10 +37,6 @@ if (Test-Path -LiteralPath $securityPath) {
 }
 
 if ($Action -eq 'Preflight') {
-    if (Test-Path -LiteralPath $installedConfig) {
-        $existing = Get-Content -LiteralPath $installedConfig -Raw -Encoding UTF8 | ConvertFrom-Json
-        if (-not $existing.managed_database.enabled) { throw 'Existing standard installation found. Use a clean machine; migration is not supported.' }
-    }
     $launcherService = Get-CimInstance Win32_Service -Filter "Name='SD_SMA'"
     if ($launcherService) {
         if ($launcherService.PathName.Trim('"') -ne (Join-Path $ProgramRoot '_Service\SD_SMA_Service.exe')) {
@@ -63,6 +66,9 @@ if ($Action -eq 'Stop' -or $Action -eq 'Remove' -or $Action -eq 'Preflight') {
 if ($Action -eq 'Preflight') {
     if ($externalMode) { exit 0 }
     $config = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($standardUpgrade -and -not $config.managed_database.enabled) {
+        $config = Get-Content -LiteralPath (Join-Path $ProgramRoot '_Launcher\launcher_config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    }
     $port = [int]$config.managed_database.port
     $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $port)
     $listener.ExclusiveAddressUse = $true

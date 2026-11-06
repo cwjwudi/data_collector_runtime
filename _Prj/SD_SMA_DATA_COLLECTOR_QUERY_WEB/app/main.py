@@ -1843,9 +1843,9 @@ def set_group_baseline(payload: GroupBaselineUpdateRequest) -> dict[str, str]:
 
 
 @app.get("/api/config/query-conditions")
-def get_query_conditions(view_name: str) -> dict[str, Any]:
+def get_query_conditions(view_name: str, group: str) -> dict[str, Any]:
     try:
-        return cfg.describe_query_conditions(view_name)
+        return cfg.describe_query_conditions(view_name, group)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1872,9 +1872,9 @@ def save_query_conditions(payload: QueryConditionsUpdateRequest) -> dict[str, An
                     status_code=400,
                     detail=f"条件来源字段不存在于表 {source_table}: {source_field}",
                 )
-        saved = cfg.update_query_conditions(payload.view_name, conditions)
+        saved = cfg.update_query_conditions(payload.view_name, payload.group, conditions)
         _clear_plugin_snapshots()
-        return {"status": "saved", "view_name": payload.view_name, "conditions": saved}
+        return {"status": "saved", "view_name": payload.view_name, "group": payload.group, "conditions": saved}
     except HTTPException:
         raise
     except ValueError as exc:

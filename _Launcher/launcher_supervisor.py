@@ -166,6 +166,12 @@ class ServiceSupervisor:
                 item = self._require(name)
                 item.config['env'] = {**item.config.get('env', {}), 'SD_SMA_DATABASE_SWITCH_HOLD': '1' if enabled else ''}
 
+    def database_configuration_required(self, enabled: bool) -> None:
+        with self._lock:
+            for name in ('collector_web', 'query_web', 'db_admin'):
+                self._require(name).config['database_configuration_required'] = enabled
+            self._wake.set()
+
     def stop_for_database(self, names: list[str]) -> None:
         """Synchronous stop: a failed termination must never allow a new target to start."""
         with self._lock:
@@ -314,6 +320,9 @@ class ServiceSupervisor:
         if not item.desired_running:
             if item.process is not None:
                 self._stop_locked(item)
+            return
+        if item.config.get('database_configuration_required'):
+            item.last_error = '请重新配置数据库'
             return
         if item.process is None:
             if item.restart_at is not None and now < item.restart_at:

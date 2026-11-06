@@ -214,7 +214,8 @@ def resolve_report_folder(value: str) -> Path:
 def collect_selected_reports(req: CopyRequest) -> list[tuple[str, Path]]:
     """Resolve files and recursively expand selected folders, removing overlaps."""
     root = report_root().resolve()
-    allowed = set(normalize_extensions(load_config()["allowed_extensions"]))
+    cfg = load_config()
+    allowed = set(normalize_extensions(cfg["allowed_extensions"]))
     selected: dict[Path, tuple[str, Path]] = {}
 
     def add_file(src: Path) -> None:
@@ -233,7 +234,8 @@ def collect_selected_reports(req: CopyRequest) -> list[tuple[str, Path]]:
         add_file(resolve_report_file(rel))
     for rel in req.folders:
         folder = resolve_report_folder(rel)
-        for item in folder.rglob("*"):
+        iterator = folder.rglob("*") if cfg['copy_subdirectories'] else folder.glob("*")
+        for item in iterator:
             if item.is_file() and item.suffix.lower() in allowed:
                 add_file(item)
 
@@ -488,19 +490,21 @@ def start_job(title: str, target, *args: Any) -> dict[str, Any]:
 def copy_file_chunked(src: Path, dest: Path, job_id: str, copied_bytes: int, total_bytes: int) -> int:
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + f".{job_id[:8]}.tmp")
-    with src.open("rb") as source, tmp.open("wb") as target:
-        while True:
-            chunk = source.read(1024 * 1024)
-            if not chunk:
-                break
-            target.write(chunk)
-            copied_bytes += len(chunk)
-            progress = int((copied_bytes / max(total_bytes, 1)) * 100)
-            update_job(job_id, progress=max(1, min(99, progress)), phase=f"copying {src.name}")
-    if tmp.stat().st_size != src.stat().st_size:
+    try:
+        with src.open("rb") as source, tmp.open("wb") as target:
+            while True:
+                chunk = source.read(1024 * 1024)
+                if not chunk:
+                    break
+                target.write(chunk)
+                copied_bytes += len(chunk)
+                progress = int((copied_bytes / max(total_bytes, 1)) * 100)
+                update_job(job_id, progress=max(1, min(99, progress)), phase=f"copying {src.name}")
+        if tmp.stat().st_size != src.stat().st_size:
+            raise RuntimeError(f"复制校验失败: {src.name}")
+        tmp.replace(dest)
+    finally:
         tmp.unlink(missing_ok=True)
-        raise RuntimeError(f"复制校验失败: {src.name}")
-    tmp.replace(dest)
     return copied_bytes
 
 

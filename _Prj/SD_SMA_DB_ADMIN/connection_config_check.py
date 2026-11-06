@@ -78,7 +78,8 @@ def check_api(directory):
         assert client.post('/api/config/connection', json=payload).status_code == 409
         status = client.get('/api/storage/status').json()
         assert status == {'managed': True, 'available': False, 'error': 'unavailable'}
-        assert 'id="managedStoragePanel"' in admin.text and 'id="managedStoragePanel"' in config.text
+        assert 'id="managedStoragePanel"' not in admin.text and 'id="managedStoragePanel"' in config.text
+        assert '/static/storage.js' not in admin.text
         os.environ.pop('SD_SMA_MANAGED_DATABASE')
         external = client.get('/api/storage/status').json()
         assert external == {'managed': False, 'external': True, 'available': False, 'error': 'unavailable'}

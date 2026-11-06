@@ -80,6 +80,7 @@ def create_management_app(
             "pin_enabled": security.pin_enabled,
             "pin_mode": security.pin_mode,
             "database_error": security.load_error or security.database_error,
+            "database_configuration_required": security.database_configuration_required,
         }
         if network is not None:
             result["network"] = network.status()
@@ -113,7 +114,8 @@ def create_management_app(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", max_age=security.session_seconds)
-        return {"ok": True, "unlocked": True}
+        return {"ok": True, "unlocked": True, "pin_mode": security.pin_mode,
+                "database_access": security.verify_database_session(token)}
 
     @app.post("/api/launcher/auth/lock")
     def lock(request: Request, response: Response) -> dict[str, Any]:
@@ -131,6 +133,7 @@ def create_management_app(
             "pin_configured": security.pin_configured,
             "pin_enabled": security.pin_enabled,
             "pin_mode": security.pin_mode,
+            "database_access": security.verify_database_session(request.cookies.get(SESSION_COOKIE)),
         }
 
     @app.get("/api/launcher/settings/network")
@@ -184,6 +187,20 @@ def create_management_app(
             return await asyncio.to_thread(database.test, body)
         except (ValueError, TypeError, RuntimeError) as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    @app.post('/api/launcher/database/credentials/reveal')
+    async def reveal_database_credentials(request: Request, response: Response) -> dict:
+        require_admin(request)
+        if not security.verify_database_session(request.cookies.get(SESSION_COOKIE)):
+            raise HTTPException(403, '需要后台管理员解锁')
+        if database is None or database.managed is None:
+            raise HTTPException(503, '当前环境未安装内置数据库')
+        try:
+            credentials = await asyncio.to_thread(database.managed.credentials, include_root=True)
+        except (OSError, RuntimeError, ValueError):
+            raise HTTPException(503, '无法读取托管凭据，请检查原凭据文件和本机权限') from None
+        response.headers['Cache-Control'] = 'no-store'
+        return {'credentials': credentials}
 
     @app.post('/api/launcher/database/apply')
     async def database_apply(request: Request) -> dict:

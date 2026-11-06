@@ -1,4 +1,4 @@
-const state={status:null,unlocked:false,pinMode:"undecided",credentials:[],assignments:{},currentPath:"",parentPath:"",selectedPath:"",previewToken:"",rootSignature:""};
+const state={status:null,unlocked:false,databaseAccess:false,pinMode:"undecided",credentials:[],assignments:{},currentPath:"",parentPath:"",selectedPath:"",previewToken:"",rootSignature:""};
 const $=id=>document.getElementById(id);
 
 async function api(url,options={}){
@@ -44,18 +44,19 @@ async function runServiceAction(service,action,label){
 
 function buildPinPad(){const pad=$("pinPad");for(const value of [1,2,3,4,5,6,7,8,9,"清除",0,"退格"]){const button=document.createElement("button");button.type="button";button.textContent=value;button.onclick=()=>{if(value==="清除")$("pinInput").value="";else if(value==="退格")$("pinInput").value=$("pinInput").value.slice(0,-1);else if($("pinInput").value.length<12)$("pinInput").value+=value;};pad.append(button);}}
 async function ensureAdmin(){
-  try{const session=await api("/api/launcher/auth/session");state.pinMode=session.pin_mode;if(session.unlocked){state.unlocked=true;updateLockButton();renderSecurityState();return true;}return await showPinDialog(session.pin_mode==="undecided");}catch(error){toast(error.message);return false;}
+  try{const session=await api("/api/launcher/auth/session");state.pinMode=session.pin_mode;state.databaseAccess=Boolean(session.database_access);if(session.unlocked){state.unlocked=true;updateLockButton();renderSecurityState();return true;}state.unlocked=false;clearManagedCredentials();return await showPinDialog(session.pin_mode==="undecided");}catch(error){toast(error.message);return false;}
 }
 function showPinDialog(setup){return new Promise(resolve=>{const dialog=$("pinDialog");let settled=false;const finish=value=>{if(settled)return;settled=true;resolve(value);};$("pinTitle").textContent=setup?"设置管理员 PIN":"管理员解锁";$("pinHelp").textContent=setup?"首次使用：可设置 6–12 位数字 PIN，或明确选择暂不启用":"输入管理员 PIN 以继续";$("pinInput").value="";$("pinError").textContent="";$("pinSkip").classList.toggle("hidden",!setup);dialog.dataset.setup=setup?"1":"0";dialog.onclose=()=>finish(dialog.returnValue==="success");dialog._finish=finish;dialog.showModal();});}
 function closePinDialog(result=false){const dialog=$("pinDialog");dialog.returnValue=result?"success":"cancel";if(dialog.open)dialog.close();dialog._finish?.(result);}
 $("pinCancel").onclick=()=>closePinDialog(false);
 $("pinDialog").addEventListener("click",event=>{if(event.target===$("pinDialog"))closePinDialog(false);});
 $("pinSkip").onclick=async()=>{const dialog=$("pinDialog");dialog.onclose=null;dialog.close();if(!await confirmAction("不启用管理员 PIN","关闭 PIN 后，本机和远程访问者都能执行服务控制、配置导入和密码管理。确定继续？")){dialog._finish?.(false);return;}try{await api("/api/launcher/auth/disable",{method:"POST"});state.pinMode="disabled";state.unlocked=true;dialog._finish?.(true);updateLockButton();renderSecurityState();toast("管理员 PIN 已关闭");}catch(error){dialog._finish?.(false);toast(error.message);}};
-$("pinForm").addEventListener("submit",async event=>{event.preventDefault();const dialog=$("pinDialog");try{const endpoint=dialog.dataset.setup==="1"?"setup":"unlock";const result=await api(`/api/launcher/auth/${endpoint}`,{method:"POST",body:JSON.stringify({pin:$("pinInput").value})});state.pinMode=result.pin_mode||"enabled";state.unlocked=true;updateLockButton();renderSecurityState();closePinDialog(true);toast("管理操作已解锁");}catch(error){$("pinError").textContent=error.message;}});
+$("pinForm").addEventListener("submit",async event=>{event.preventDefault();const dialog=$("pinDialog");try{const endpoint=dialog.dataset.setup==="1"?"setup":"unlock";const result=await api(`/api/launcher/auth/${endpoint}`,{method:"POST",body:JSON.stringify({pin:$("pinInput").value})});$("pinInput").value="";state.pinMode=result.pin_mode||"enabled";state.unlocked=true;state.databaseAccess=Boolean(result.database_access);updateLockButton();renderSecurityState();closePinDialog(true);toast("管理操作已解锁");if(state.databaseAccess)await showPage("credentials");}catch(error){$("pinError").textContent=error.message;}});
 function updateLockButton(){if(state.pinMode==="disabled")$("lockButton").textContent="PIN 未启用";else $("lockButton").textContent=state.unlocked?"锁定管理":"管理操作";}
-$("lockButton").onclick=async()=>{if(state.pinMode==="disabled"){document.querySelector('[data-page="settings"]').click();return;}if(state.unlocked){await api("/api/launcher/auth/lock",{method:"POST"});state.unlocked=false;updateLockButton();toast("已锁定");}else await ensureAdmin();};
+$("lockButton").onclick=async()=>{if(state.pinMode==="disabled"&&!state.databaseAccess){await showPinDialog(false);return;}if(state.unlocked){await api("/api/launcher/auth/lock",{method:"POST"});state.unlocked=false;state.databaseAccess=false;clearManagedCredentials();updateLockButton();toast("已锁定");}else await ensureAdmin();};
 
-document.querySelectorAll(".nav").forEach(button=>button.onclick=async()=>{document.querySelectorAll(".nav").forEach(item=>item.classList.toggle("active",item===button));document.querySelectorAll(".page").forEach(page=>page.classList.remove("active"));$(`${button.dataset.page}Page`).classList.add("active");if(button.dataset.page==="credentials"&&await ensureAdmin())await loadCredentials();if(button.dataset.page==="import"&&await ensureAdmin())await loadRoots();if(button.dataset.page==="settings")await refreshStatus();});
+async function showPage(name){clearManagedCredentials();document.querySelectorAll(".nav").forEach(item=>item.classList.toggle("active",item.dataset.page===name));document.querySelectorAll(".page").forEach(page=>page.classList.remove("active"));$(`${name}Page`).classList.add("active");if(name==="credentials"&&await ensureAdmin())await loadCredentials();if(name==="import"&&await ensureAdmin())await loadRoots();if(name==="settings")await refreshStatus();}
+document.querySelectorAll(".nav").forEach(button=>button.onclick=()=>showPage(button.dataset.page));
 
 async function loadCredentials(){await loadDatabaseManagement();}
 
@@ -72,6 +73,7 @@ async function applyImport(){if(!await confirmAction("应用配置","系统会�
 
 function renderSecurityState(){
   const mode=state.pinMode;
+  $("databaseConfigurationRequired").classList.toggle("hidden",!state.status?.security?.database_configuration_required);
   const error=state.status?.security?.database_error||'';$("databaseConfigError").textContent=error;$("databaseConfigError").classList.toggle("hidden",!error);
   $("securityWarning").classList.toggle("hidden",mode!=="disabled");
   $("pinStatusText").textContent=mode==="enabled"?"PIN 保护已启用，管理操作需要解锁。":mode==="disabled"?"PIN 保护已关闭，所有访问者都可以执行管理操作。":"尚未选择是否启用管理员 PIN。";
@@ -86,7 +88,8 @@ function renderNetworkState(){
   $("networkMessage").textContent=network.last_error||network.warning||(network.applying?"正在切换监听地址并重启运行中的服务…":network.mode==="global"?"当前允许其他设备访问 8090–8094。":"当前仅允许本机访问。");
 }
 $("configurePin").onclick=async()=>{if(await showPinDialog(true))await refreshStatus();};
-$("disablePin").onclick=async()=>{if(!await ensureAdmin())return;if(!await confirmAction("关闭 PIN 保护","关闭后，本机和远程访问者都可以执行全部管理操作。确定关闭？"))return;try{await api("/api/launcher/auth/disable",{method:"POST"});state.pinMode="disabled";state.unlocked=true;toast("管理员 PIN 已关闭");await refreshStatus();}catch(error){toast(error.message);}};
+$("disablePin").onclick=async()=>{if(!await ensureAdmin())return;if(!await confirmAction("关闭 PIN 保护","关闭后，本机和远程访问者都可以执行全部管理操作。确定关闭？"))return;try{await api("/api/launcher/auth/disable",{method:"POST"});state.pinMode="disabled";state.unlocked=true;state.databaseAccess=false;clearManagedCredentials();toast("管理员 PIN 已关闭");await refreshStatus();}catch(error){toast(error.message);}};
 $("saveNetworkMode").onclick=async()=>{const selected=document.querySelector('input[name="networkMode"]:checked');if(!selected||!await ensureAdmin())return;const mode=selected.value;const remote=!['127.0.0.1','localhost','::1'].includes(window.location.hostname);const warning=mode==="local"&&remote?"切换后当前远程连接会中断，只能在设备本机打开 http://127.0.0.1:8090。确定继续？":"切换时会重启当前运行的四个业务服务，确定继续？";if(!await confirmAction("应用网络设置",warning))return;try{const result=await api("/api/launcher/settings/network",{method:"PUT",body:JSON.stringify({mode})});toast(result.warning||"网络模式正在切换");if(mode==="local"&&remote){$("networkMessage").textContent="远程连接即将中断，请到设备本机继续操作。";}else setTimeout(refreshStatus,1500);}catch(error){toast(error.message);}};
 
+$("configureDatabase").onclick=()=>showPage("credentials");
 buildPinPad();refreshStatus();setInterval(refreshStatus,2000);setInterval(()=>{if($("importPage").classList.contains("active"))refreshImportRoots(true,true);},1000);

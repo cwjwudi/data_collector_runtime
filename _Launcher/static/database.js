@@ -41,12 +41,13 @@ function databaseProfileChanged() {
 }
 
 async function loadDatabaseManagement() {
+  clearManagedCredentials();
   try {
     const [current, profiles] = await Promise.all([api('/api/launcher/database'), api('/api/launcher/credentials')]);
     state.database = current;
     state.credentials = profiles.credentials;
     const binding = current.binding;
-    $('databaseCurrent').textContent = current.error || (current.legacy ? SdI18n.t('launcher.database.legacy') :
+    $('databaseCurrent').textContent = current.error || (current.configuration_required ? SdI18n.t('launcher.database.configurationRequired') : current.legacy ? SdI18n.t('launcher.database.legacy') :
       binding?.mode === 'managed' ? SdI18n.t('launcher.database.managed') : SdI18n.t('launcher.database.external'));
     $('databaseTargets').replaceChildren();
     for (const [name, row] of Object.entries(current.targets)) {
@@ -65,6 +66,7 @@ async function loadDatabaseManagement() {
     const admin = state.status?.services.find(item => item.name === 'db_admin');
     $('databaseAdminLink').href = `${window.location.protocol}//${window.location.hostname}:${admin?.port || 8093}/admin`;
     if (current.last_result) showDatabaseResult(current.last_result);
+    await revealManagedCredentials();
   } catch (error) {
     $('databaseResult').textContent = error.message;
   }
@@ -114,3 +116,30 @@ $('databaseProfile').onchange = databaseProfileChanged;
 $('databaseTest').onclick = () => runDatabaseAction(false);
 $('databaseRefresh').onclick = loadDatabaseManagement;
 $('databaseForm').addEventListener('submit', event => {event.preventDefault(); runDatabaseAction(true);});
+
+function clearManagedCredentials() {
+  $('managedCredentialsResult').textContent = '';
+  $('managedCredentialsPanel').hidden = true;
+  $('databaseAdminLink').hidden = true;
+}
+
+async function revealManagedCredentials() {
+  if (!state.databaseAccess) return;
+  $('databaseAdminLink').hidden = false;
+  try {
+    const result = await api('/api/launcher/database/credentials/reveal', {method: 'POST'});
+    if (!state.databaseAccess || !$('credentialsPage').classList.contains('active')) return;
+    $('managedCredentialsPanel').hidden = false;
+    $('managedCredentialsResult').textContent = Object.entries(result.credentials).map(([account, row]) =>
+      SdI18n.t('launcher.database.credentials.entry', {account, host: row.host, port: row.port,
+        database: row.database, username: row.username, password: row.password})).join('\n\n');
+  } catch (error) {
+    if (state.databaseAccess && $('credentialsPage').classList.contains('active')) {
+      $('managedCredentialsPanel').hidden = false;
+      $('managedCredentialsResult').textContent = error.message;
+    }
+  }
+}
+
+$('managedCredentialsHide').onclick = clearManagedCredentials;
+document.querySelectorAll('.nav, #lockButton').forEach(node => node.addEventListener('click', clearManagedCredentials));

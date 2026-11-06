@@ -28,7 +28,9 @@ def main():
     assert '<depend>SD_SMA_DB</depend>' not in (launcher / 'installer/SD_SMA_Service.xml').read_text()
     service_script = (launcher / 'installer/Install-SD_SMA-Service.ps1').read_text()
     assert 'sc.exe config SD_SMA depend= /' in service_script
-    assert "-Action Start" not in (launcher / 'installer/Start-SD_SMA.ps1').read_text()
+    start_script = (launcher / 'installer/Start-SD_SMA.ps1').read_text()
+    assert "-Action Start" not in start_script
+    assert '-Verb RunAs -WindowStyle Normal' in start_script, 'Manual launch must keep the elevated console visible'
     sections = {}
     section = []
     for line in source.splitlines():
@@ -72,7 +74,7 @@ def main():
             capture_output=True, text=True, errors="replace", timeout=60,
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        assert (root / "Output" / "SD_SMA_ManagedDB_Setup_0.0.0.exe").is_file()
+        assert (root / "Output" / "SD_SMA_Setup_0.0.0.exe").is_file()
 
         installed = root / 'SmartData/SD SMA/config/launcher/launcher_config.json'
         installed.parent.mkdir(parents=True)
@@ -80,8 +82,7 @@ def main():
         env = {key: value for key, value in os.environ.items() if key.lower() not in ('programdata', 'psmodulepath')}
         env['ProgramData'] = str(root)
         check_service_registration(launcher, root, env)
-        for content, expected in (('{"managed_database":{"enabled":false}}', 'Existing standard installation'),
-                                  ('invalid-json', None)):
+        for content in ('invalid-json', '[]'):
             installed.write_text(content, encoding='utf-8')
             error_file.write_text('stale error', encoding='utf-8')
             result = subprocess.run(
@@ -93,8 +94,21 @@ def main():
             assert result.returncode == 1, result.stdout + result.stderr
             message = error_file.read_text(encoding='utf-8')
             assert message and message != 'stale error'
-            if expected:
-                assert expected in message, message
+            assert 'JSON' in message, message
+
+        installed.write_text('{"management":{"port":18090}}', encoding='utf-8')
+        with socket.socket() as available:
+            available.bind(('127.0.0.1', 0))
+            fixture_config = json.loads((launcher / 'launcher_config.json').read_text(encoding='utf-8'))
+            fixture_config['managed_database']['port'] = available.getsockname()[1]
+        (payload / '_Launcher/launcher_config.json').write_text(json.dumps(fixture_config), encoding='utf-8')
+        script_path = str(launcher / 'installer/Manage-SD_SMA-Database.ps1').replace("'", "''")
+        fixture = str(payload).replace("'", "''")
+        result = subprocess.run(
+            ['powershell', '-NoProfile', '-Command',
+             "function Get-CimInstance { return $null }; & '" + script_path + "' -Action Preflight -ProgramRoot '" + fixture + "'"],
+            env=env, capture_output=True, timeout=30)
+        assert result.returncode == 0, result.stdout + result.stderr
 
         installed.write_text(json.dumps({'managed_database': {'enabled': True}}), encoding='utf-8')
         secret = root / 'SmartData/SD SMA/secrets/launcher_security.json'

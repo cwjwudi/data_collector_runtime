@@ -11,7 +11,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     foreach ($argument in $LauncherArguments) {
         $elevatedArguments += '"{0}"' -f $argument.Replace('"', '\"')
     }
-    Start-Process -FilePath "powershell.exe" -Verb RunAs -WindowStyle Hidden -ArgumentList $elevatedArguments
+    Start-Process -FilePath "powershell.exe" -Verb RunAs -WindowStyle Normal -ArgumentList $elevatedArguments
     exit
 }
 
