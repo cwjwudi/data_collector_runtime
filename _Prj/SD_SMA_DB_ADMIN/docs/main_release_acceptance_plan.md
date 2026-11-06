@@ -38,10 +38,10 @@
 - [x] 核对暂存与未暂存差异，确认所有待发布改动和 main 最新状态；记录起点提交及差异清单。
 - [x] 验证本 worktree 的项目解释器、现有依赖、Inno Setup、编译工具、WinSW、数据库服务端及客户端构建依赖；只用现有项目流程。
 - [x] 首轮运行统一自检，记录真实 `selfcheck: x/y passed`、失败项和 SKIP，建立基线。
-- [ ] 确认可用的干净 Windows x64 测试机/虚拟机、管理员执行能力和快照/还原方式；开发机静态检查不能替代安装验收。
-- [ ] 确认已配置 OPC UA Server 的端点、测试节点、数据类型、触发方式和预期值；不把凭据写入报告或提交。
-- [ ] 准备隔离的 DATA_ROOT、测试数据库、报表源和复制目标，以及 v1.0.2 标准版配置样本与安装包。较早版本按实际样本扩充，不无依据宣称全版本兼容。
-- [ ] 安装和故障测试使用测试环境，避免占用现有开发服务的 8090–8094 及覆盖机器共享 ProgramData。
+- [x] 按用户指定改用本机，确认管理员执行与完整副本/目录还原方式；不宣称干净操作系统或另一机器已经验证。
+- [x] 确认已配置 OPC UA Server 的端点、测试节点、数据类型、触发方式和预期值；不把凭据写入报告或提交。
+- [x] 准备隔离的 DATA_ROOT、测试数据库、报表源和复制目标，以及 v1.0.2 标准版配置样本与安装包。较早版本按实际样本扩充，不无依据宣称全版本兼容。
+- [x] 源码故障测试使用隔离数据与端口；本机产品安装按用户授权临时占用默认端口和旁路保留原 ProgramData，结束后还原。
 
 完成条件：测试对象、依赖、数据与预期明确，后续结果可重复。
 
@@ -64,35 +64,35 @@
 ### P2：真实数据库与源码业务联调
 
 - [ ] 用 `start.bat` 启动，确认 Launcher 8090 和四个服务 8091–8094 的实际页面、状态、启动/停止/重启与会话跳转。
-- [ ] 内置 MariaDB：初始化、三服务实际连接目标、账号权限、断开及恢复、配置重载。
-- [ ] 外部 MySQL/MariaDB：新配置、连接测试、正式应用、错误密码、库不存在和权限不足；测试成功不能被误显示为已应用。
+- [x] 内置 MariaDB：初始化、三服务实际连接目标、账号权限、断开及恢复、配置重载。
+- [x] 外部 MySQL/MariaDB：新配置、连接测试、正式应用、错误密码、库不存在和权限不足；测试成功不能被误显示为已应用。
 - [x] 运行现有真实数据库检查：建表、补列、采集写入、历史查询、备份恢复及权限边界。
-- [ ] 内置/外部及两个外部库之间切换：暂停采集、处理待写数据、实际目标一致、恢复原运行状态；故障回退、原停止服务保持停止。
-- [ ] 验证已有队列/未完成任务阻止切换时提示准确，数据不被清空或写往错误目标；切换不迁移历史。
+- [x] 内置/外部及两个外部库之间切换：暂停采集、处理待写数据、实际目标一致、恢复原运行状态；故障回退、原停止服务保持停止。
+- [x] 验证已有队列/未完成任务阻止切换时提示准确，数据不被清空或写往错误目标；切换不迁移历史。
 - [x] 新配置重新连接原外部库，查询已存在的旧业务表及历史记录。
-- [ ] 配置文件、页面/API 回填及错误输出不暴露密码；覆盖已暂存改动中的 PIN 和数据库入口行为。
+- [x] 配置文件、页面/API 回填及错误输出不暴露密码；覆盖已暂存改动中的 PIN 和数据库入口行为。
 
 完成条件：内置及产品支持的外部目标都用真实数据库通过；模拟和 SKIP 单独标注。
 
 ### P3：已配置 OPC UA Server 的端到端验收
 
-- [ ] 连接、节点浏览、选点、配置校验/保存/重载，覆盖实际使用的数据类型。
-- [ ] 时间间隔采集与实际配置使用的触发模式；比较服务端值、采集时间、入库记录和查询结果，核对数量、精度及时间范围。
-- [ ] 实际使用的批次、字典字段、并行采集及反馈配置分别验收；未部署的能力使用仓库现有离线检查并标明范围。
+- [x] 连接、节点浏览、选点、配置校验/保存/重载，覆盖实际使用的数据类型。
+- [x] 时间间隔采集与实际配置使用的触发模式；比较服务端值、采集时间、入库记录和查询结果，核对数量、精度及时间范围。
+- [x] 实际使用的批次、字典字段、并行采集及反馈配置分别验收；未部署的能力使用仓库现有离线检查并标明范围。
 - [x] 停止/重新启动采集，断开/恢复 OPC UA Server；检查重连、错误反馈、积压处理及恢复后的数据。
-- [ ] 查询设置：保存、刷新和进程重启；查询条件、时间边界、批次筛选、分页/导出，以及空结果和异常提示。
-- [ ] 对查询回写及采集反馈，只在明确的测试节点上执行并读取验证；普通读取节点不当作写入节点。节点不可写则列为未覆盖项，不能记通过。
+- [x] 查询设置：保存、刷新和进程重启；查询条件、时间边界、批次筛选、分页、空结果和异常提示；页面无独立查询导出入口，SQL/CSV 导出按 DB Admin 验证。
+- [x] 对查询回写及采集反馈，只在明确的测试节点上执行并读取验证；普通读取节点不当作写入节点。节点不可写则列为未覆盖项，不能记通过。
 - [x] 稳定采集至少连续 60 分钟，记录应有/实有数量、重连与异常；按既定批量/触发语义解释差异，退出前确认待写数据处理结果。
 
 完成条件：同一批测试数据能从 OPC UA 经采集入库，再从实际查询页面查到，必要的测试节点反馈可核对。
 
 ### P4：DB Admin 与 Report Copy 完整业务测试
 
-- [ ] DB Admin：配置输出目录、列库/表、整库及表备份、CSV 导出、任务进度与错误信息。
-- [ ] 将备份恢复到隔离测试库；比较表结构、记录数量和代表性值，再由查询服务读取。CSV 导入同样只在隔离库验证。
+- [x] DB Admin：配置输出目录、列库/表、整库及表备份、CSV 导出、任务进度与错误信息。
+- [x] 将备份恢复到隔离测试库；比较表结构、记录数量和代表性值，再由查询服务读取。CSV 导入同样只在隔离库验证。
 - [ ] 备份列表、下载、复制、导入文件选择、现有确认流程及取消功能按页面实际支持情况逐项检查；删除只针对本次测试文件。
-- [ ] Report Copy：旧目录/选项保留，源目录选择、PDF 筛选、子目录和文件选择、目标目录、复制进度及完成结果。
-- [ ] 同名文件的默认跳过及主动覆盖分别测试；比较源/目标文件数量、大小和 SHA-256，不能只看任务显示成功。
+- [x] Report Copy：旧目录/选项保留，源目录选择、PDF 筛选、子目录和文件选择、目标目录、复制进度及完成结果（本轮介质为白名单固定盘）。
+- [x] 同名文件的默认跳过及主动覆盖分别测试；比较源/目标文件数量、大小和 SHA-256，不能只看任务显示成功。
 - [ ] 源文件不存在、目录无权限、目标不可用、复制中目标断开等实际错误有明确结果，可重试且不留下看似成功的不完整目标文件。
 - [ ] U 盘枚举及实际复制使用真实可移动介质验收；本地目录替代只能算该路径验证，不能算 U 盘通过。
 - [x] 补充最小可运行自检覆盖本次修复和缺少回归检查的核心复制逻辑，不另建测试框架。
@@ -108,18 +108,18 @@
 
 安装矩阵中每一项均需实际安装，并在安装后的产物上执行采集→入库→查询、备份恢复与 Report Copy 核心闭环：
 
-| 场景 | 验收重点 |
-| --- | --- |
-| 干净系统：服务模式 | 离线安装、内置库可用、四服务页面、开机恢复 |
-| 干净系统：手动模式 | 快捷方式/start.bat、所需提权、关闭后重启、数据库可用 |
-| v1.0.2 标准版覆盖升级 | 不拦安装、旧库离线也能安装、首页重新配置、其他配置与历史数据保留 |
-| 新版覆盖安装：内置库 | 原库、账号、配置、历史和报表保留，无需重新设置 |
-| 新版覆盖安装：外部库 | 原数据库选择保留，外部模式不依赖内置库启动 |
-| 服务与手动模式互换 | 旧服务正确处理、无重复进程和端口冲突、配置保留 |
-| 系统重启 | 实际启动顺序、采集自动启动策略、配置和数据持久化 |
-| 安装失败和重试 | 端口占用/初始化失败可定位，原数据保留，修复后重试成功 |
-| 默认卸载后重装 | 产品服务移除，数据保留，重装恢复可用 |
-| 另一干净系统恢复备份 | 新机器重新配置账号、恢复业务数据并可查询；不直接复制机器绑定凭据 |
+| 场景 | 验收重点 | 本轮真实进度 |
+| --- | --- | --- |
+| 本机空产品目录：服务模式 | 内置库、四服务及业务闭环；离线/开机恢复另列 | V1 已实际新装及闭环；V6 未重新覆盖空目录分支，不称干净系统 |
+| 本机空产品目录：手动模式 | start.bat、所需提权、关闭后重启、数据库可用 | 准备脚本被自动审批拒绝，未执行；现有数据的手动模式见互换项 |
+| v1.0.2 标准版覆盖升级 | 旧库离线也可安装、首页重新配置、其他配置与历史保留 | V4 完整闭环通过；V6 在还原原数据后实际升级/待配置及哈希核对通过 |
+| 新版覆盖安装：内置库 | 原库、账号、配置、历史和报表保留 | V5 覆盖及完整闭环通过；两种凭据与配置哈希一致 |
+| 新版覆盖安装：外部库 | 原选择保留，不依赖内置库启动 | V4 覆盖及闭环通过；V5 外部启动和切内置缺陷复验通过 |
+| 服务与手动模式互换 | 旧服务移除，无重复端口，配置保留 | V5 服务→手动、两次 start/stop 和闭环通过；V6 保留数据重装服务及闭环通过 |
+| 系统重启 | 启动顺序、自动采集、配置与数据持久化 | 未执行，等待可中断本机的窗口；进程重启不替代此项 |
+| 安装失败和重试 | 端口占用/初始化错误定位、原数据保留、重试 | V2 真实 3307 占用返回 7、保留配置、重试 0；初始化中断仅在真实数据库自检验证 |
+| 默认卸载后重装 | 服务移除，数据保留，重装恢复 | V5 卸载→V6 重装服务通过；配置/凭据哈希一致，12 条旧样本逐行相同，19 行完整闭环通过 |
+| 恢复备份 | 新配置、真实恢复并可查询，不复制机器绑定凭据冒充迁移 | 本机隔离库 SQL/CSV 恢复及查询通过；用户指定本机，未测试另一操作系统 |
 
 - [ ] 有效配置 JSON 损坏等错误继续报告准确原因；“不再拦标准版”不能等同于忽略全部安装错误。
 - [ ] 卸载清空数据的分支仅在一次性快照环境按界面确认验证，不能删除开发或客户数据。
@@ -253,3 +253,43 @@ $env:PYTHONPATH = (Resolve-Path .\_Prj\SD_SMA_COMMON).Path
 - V5 安装包正常构建退出 0，编译 smoke 为 `[smoke] ok`；132942592 字节，SHA-256 `82C3BD2E6646FAC6E699FEDC5D26636F4C613909CA025F4DFAF99BF8E4CA2EE1`。它包含停库切回内置修复，尚未包含随后补充的 opcua 许可证材料。
 - 随包依赖检查：Python 运行时自带 LICENSE.txt，MariaDB 有 COPYING/CREDITS/THIRDPARTY，WinSW 构建源和安装随包均有 WinSW-LICENSE.txt；31 个 Python 分发中 30 个自带许可证/notice。opcua 0.98.13 的 wheel 未带 COPYING，已从对应上游 tag 原样取回 LGPL 文本，并附 SPDX 的 GPL v3 正文、来源 README.txt；portable builder 统一复制 `_Launcher/licenses/`，安装器复用此源头。具体版本和既有 license 路径记录 candidate-v5-dependencies.json；这只是分发材料清点，不宣称独立法律审计。
 - V5 已实际安装到外部模式（安装退出 0，内置服务确为 Stopped）；随后通过产品测试接口选择 managed，内置服务实际自动启动、测试成功、原 external binding 不变；正式应用后三个不同账号都连接真实 3307。采集/查询/备份清空恢复/Report Copy 完整闭环通过，恢复前后 3 行相同。证据 v5-managed-switch.{log,json}、v5-managed-switch-business.{log,json}。停服切换缺陷现已由安装产物实测确认修复。
+
+### 17:47 安装生命周期进度
+
+- V5 内置模式覆盖安装退出 0，SD_SMA 与 SD_SMA_DB 都为 Auto/Running；全部配置、launcher_security.json 与 managed_database.dpapi 哈希相同。随后安装产物完整业务闭环通过，恢复前后 6 行相同。证据 install-managed-overlay-v5-result.json、managed-overlay-{before,after}-config-hashes.json、v5-managed-overlay-business.{log,json}。
+- V5 服务→手动模式安装退出 0，SD_SMA 服务被移除，数据库服务仍正常；配置与两种凭据文件哈希相同。通过安装目录 start.bat 实际启动，8090–8094 每端口只有一个监听；完整业务闭环通过（9 行恢复一致）。经官方 stop.bat 关闭并证实五端口全部释放，再次通过 start.bat 启动，第二轮完整闭环也通过（12 行恢复一致）。证据 install-manual-convert-v5-result.json、manual-convert-{before,after}-config-hashes.json、manual-v5-{ports,first-stop-result,second-stop-result}.json、v5-manual-{first,second}-business.{log,json}。
+- 默认卸载 V5 退出 0，产品两服务及 Launcher 程序被移除；数据库目录仍在、全部配置与两种凭据哈希相同。重装恢复仍待 V6 完成构建后验证；卸载本身通过不算整个重装场景通过。证据 default-reinstall-uninstall-result.json 及对应前后哈希；卸载前实际 Query 的 12 条原历史样本已保存。
+- V6 source 已通过正常 build.bat source -Zip 构建，含新增许可证材料，ZIP SHA-256 `F9D8160BCF6536DD1DB8F446B3AC3711036B707D7C50E44CC0922C82F2CD02E3`。源码提交 58c2cef；Installer V6 仍在正常构建，保留编译 smoke。
+- 最新统一自检再次为 `selfcheck: 24/24 passed`，证据 selfcheck-final-candidate.log。真实检查无参的 SKIP 仍不作为实测；真实 MariaDB/MySQL 与已配置 B&R 结果分别在先前显式实测证据中。
+- 真实 USB、系统重启/断网窗口已向用户再次说明所需本机条件，当前仍只有固定 C:；没有将固定盘复制、进程重启或在线安装当作这些实测通过。尚未合并 main、打 tag 或正式发布。
+
+### 18:08 V6 复验与原数据还原
+
+- V6 正常 installer 构建退出 0，编译 smoke 为 `[smoke] ok`，132954835 字节，SHA-256 `44A8E3D0DA3D0D9CD989C51398750FE4336A61963575BAB99C01250DCB30DD59`；包含 58c2cef 的代码与许可证材料，是当前候选，尚非 main 正式包。
+- 默认保留数据后重装 V6 服务模式退出 0，两服务 Auto/Running；全部配置、launcher_security.json 与 managed_database.dpapi 哈希等于卸载前，12 条原历史 ID/值逐行相同。新增采集后 19 行完成 SQL 备份→清空本轮专用表→恢复→Query 比较，Report Copy 核心闭环通过。证据 install-default-reinstall-v6-result.json、default-reinstall-v6-config-hashes.json、default-reinstall-history-retained.json、v6-default-reinstall-business.{log,json}。首次历史核对脚本因未显式 UTF-8 失败，修正测试脚本后重跑，未计失败轮为通过。
+- 实际 V6 Query 页面在专用样本配置中选取真实 time_interval 分组和列、保存后查询今天的实际记录并翻到第 2 页；证据 installed-v6-query.jpg / installed-v6-query-page2.txt。Report Copy 页面实际选择本轮新建 PDF、确认复制到白名单固定 C:，界面 done/100%/成功 1，文件 SHA-256 相同；证据 installed-v6-report.jpg / installed-v6-report-ui-hash.json。UI 与 API 的固定盘结果均不计 USB。
+- 自动审批拒绝“卸载并旁路保留当前验收数据以准备空目录手动安装”脚本的启动，仅返回 blocked by policy；该脚本未执行，不通过其他入口重试同一准备动作，空目录手动安装未覆盖。
+- 另按明确源/目标、停服务和端口检查执行无删除的原数据还原：原目录已从 SD SMA.pre-release-20261106 移回 C:/ProgramData/SmartData/SD SMA，本轮最终测试数据完整保留为 SD SMA.acceptance-final-test-20261106；machine-before 停库副本也仍保留。V6 覆盖安装退出 0，除 launcher_config.json 新升级字段外，全部原配置及两种凭据哈希相同。
+- 原数据还原后的真实首页已核对：显示“请重新配置数据库”，三个数据库服务 PID 为空并提示待配置，Report Copy running；没有代替用户选新数据库。证据 original-data-restored-v6.json、install-original-restored-v6-result.json。MySQL80 保持 Running。
+- 仅关闭本轮自建外部 MariaDB 65388，数据目录与 SQL 证据保留，未改客户 MySQL80 或原 B&R Runtime。证据 owned-external-stopped.json。
+- 当前补充测试在新的独立目录 configured-switch 中进行，使用现有 4840/AA_full_function_test 与真实独立 MariaDB/MySQL/托管库，只有队列路径改变；用于补足用户端点采集中切库和托管库重试，尚未结束不计通过。当前原安装不重新配置、不搬移。
+
+### 18:22 已配置端点切换、反馈与当前发布门槛
+
+- 独立源码补测第一轮误将代码目录 runtime 一并排除，Collector 报 ModuleNotFoundError，首次应用回退且未采集；该轮是测试副本准备失败，不计通过。补齐代码并换到 configured-switch-v2 后重跑，未复用或清空失败副本。
+- 使用原 4840 B&R Runtime、原 AA_full_function_test（仅队列路径隔离），实际采集中观察到待写记录后，从外部 MariaDB→外部 MySQL→托管 MariaDB 依次应用成功；每次旧库排空、三服务实际目标连通、Collector 保持 running 并在新目标产生可查询的 Product 数据。原两个外部库仍各有 7/6 条 Product 历史，没有搬迁。托管库受控 SQL SHUTDOWN 后真实出现写失败和积压，原库重启后自动重试恢复；正常停止后 254 条 outbox 全部 completed。证据 configured-switch-v2.log / configured-switch-evidence.json，使用真实数据库进程和既有 B&R 端点，不是 Python 自建 Server。
+- 原 AA 配置实际启用并行组 Data_Alarm/Data_Audit；该轮真实已完成队列按组为 Alarm 107、Audit 103、Product 39、BatchInfo 4、Batch 1。结合先前 60 分钟的批次插入/结束更新和字典数据，计入这些已部署配置的验收；Recipe 未连接选用仍不计其通过。
+- 采集反馈追加故障测试：只撤销独立托管库采集账号的 INSERT/UPDATE（未手工写 OPC UA），应用反馈 2 可从配置的 ProductInsertStatus 节点读到。恢复 GRANT 后既有连接仍报 1142，自动恢复到 0 的断言失败；按现有 max_attempts=5，48 条进入持久死信，全部保留。该自动恢复轮不算通过，权限变化后的旧会话恢复不能保证。
+- 随后停止该独立源码进程、确认原权限已恢复，使用现有 PersistentQueueStore.replay_dead_letters 显式重放这 48 个 ID，再启动新的服务连接和采集。从同一原 OPC UA 节点实际读到 2→0；48 条原 payload 的 SHA-256 全同，全部完成，最终 outbox 333 条全 completed。证据 configured-feedback.log（失败）、configured-feedback-recovery.log / configured-feedback-recovery-evidence.json（人工恢复）；这是明确的人工重放路径，不冒充自动恢复。所有独立进程正常停止，原安装/数据/账号未动。
+- UserBridge/跨服务会话：站内页面直接访问、Launcher 普通 PIN 及后台 PIN 行为已验证；现有 SessionBridge 的 FakePlc 自检属于离线检查，未登录/注销 PLC 用户执行 --live，不能算启用 UserBridge 的会话跳转实测，也不触碰 Part 11 暂缓功能。
+- 尚未完成的计划验收：真实 USB 枚举/复制/拔盘和 DB Admin USB 复制；实际 Windows 重启及断网安装；V6 空数据目录服务/手动安装（早期 V1 新装及 V5 手动互换不能冒充最终包同场景）；卸载清空数据的界面分支；启用 UserBridge 的会话跳转。另有安装环境停止后内部指标的直接令牌核验被自动审批拒绝，已以公共 API、实际队列/数据库和自检提供替代证据，不新增“必须读取内部令牌”的放行要求。用户已指定本机，因此不将缺少另一机器作为隐含通过或伪造跨机器恢复。
+- 当前 main 仍为 dd602f0，刷新后 origin/main 仍为 6a79cea；main 工作树干净。P6 尚未开始：不合并、不打标签、不推送正式发布，不把候选构建当作正式 main 产物。继续条件为补齐上述所需本机环境/维护窗口和被拒绝动作的可接受执行条件。
+
+### 本轮改动定位与保留边界
+
+- 安装升级与启动：`_Launcher/installer/Update-SD_SMA-LauncherConfig.ps1`、`Manage-SD_SMA-Database.ps1`、`Initialize-SD_SMA.ps1`、`SD_SMA.iss`；Launcher 的 `launcher_security.py`、`launcher_supervisor.py`、`launcher_database.py`、`sd_sma_launcher.py`、管理页面及公共 `zh.js`。既有 14 个暂存文件已随 69f24cf 完整纳入。
+- 首次配置自动采集/正常停止：Collector 的 `web_config/collector_host.py`、`web_config/main.py`，对应 `database_switch_check.py`、`database_live_check.py`。
+- 查询条件实际落盘：Query Web 的 `app/config_manager.py`、`app/main.py`、`app/models.py` 与 `query_conditions_check.py`；条件接口现在须带明确 group，页面原有整份配置调用继续工作。
+- 报表复制：Report Copy 的 `app/main.py`、`report_copy_check.py`，修复选文件夹时递归设置及普通异常的临时文件清理。突然终止进程仍可能留明显的 `.tmp`；原完整目标不会被不完整文件取代，实测重试成功。
+- 构建材料：`_Launcher/scripts/build_{portable,installer}_package.ps1`、`_Launcher/licenses/`、README；版本 1.1.0 是候选。所有试验脚本、日志、数据库、截图、哈希和副本均留在忽略的 `_Build/release-acceptance/`，不提交运行数据或密钥。
+- 真实数据库权限变化后，旧连接未恢复的分支需重建连接并按既有接口重放死信；不承诺无限自动重试，也未增加自动清空/自动迁移逻辑。48 条故障样本已完整恢复，客户目录不受影响。
