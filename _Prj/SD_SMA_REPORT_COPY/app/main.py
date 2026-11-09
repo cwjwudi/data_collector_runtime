@@ -20,13 +20,15 @@ from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PACKAGE_ROOT = BASE_DIR.parent.parent
-DATA_ROOT = Path(os.path.expandvars(os.getenv("SD_SMA_DATA_ROOT", str(PACKAGE_ROOT)))).resolve()
 COMMON_ROOT = BASE_DIR.parent / "SD_SMA_COMMON"
 if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
 from sd_sma_common import FilesystemBrowser, FilesystemBrowserError
 from sd_sma_common.session_bridge import install_session_middleware
+from sd_sma_common.runtime_paths import resolve_data_root, runtime_path
+
+DATA_ROOT = resolve_data_root()
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
 
@@ -34,14 +36,11 @@ AUTH_EXEMPT_PATHS = {"/api/health"}
 def _resolve_config_dir() -> Path:
     raw = os.getenv("SD_SMA_REPORT_COPY_CONFIG_DIR")
     if not raw:
-        return (BASE_DIR / "config").resolve()
+        return resolve_data_root() / "config/report_copy"
     value = raw.replace("${REPORT_COPY_ROOT}", str(BASE_DIR))
     value = value.replace("${PACKAGE_ROOT}", str(PACKAGE_ROOT))
     value = value.replace("${DATA_ROOT}", str(DATA_ROOT))
-    path = Path(os.path.expandvars(value))
-    if not path.is_absolute():
-        path = PACKAGE_ROOT / path
-    return path.resolve()
+    return runtime_path(value, service_root=BASE_DIR)
 
 
 CONFIG_DIR = _resolve_config_dir()
@@ -146,7 +145,7 @@ def public_config(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     cfg = cfg or load_config()
     source = expand_path(str(cfg["report_source_dir"]))
     configured_log_dir = os.getenv("SD_SMA_LOG_DIR", "").strip() or str(cfg["log_dir"])
-    log_dir = expand_path(configured_log_dir, default_base=DATA_ROOT)
+    log_dir = runtime_path(configured_log_dir, service_root=BASE_DIR)
     data = dict(cfg)
     data["report_source_dir_resolved"] = str(source)
     data["report_source_exists"] = source.is_dir()
@@ -161,7 +160,7 @@ def report_root() -> Path:
 def log_dir() -> Path:
     cfg = load_config()
     configured = os.getenv("SD_SMA_LOG_DIR", "").strip() or str(cfg["log_dir"])
-    path = expand_path(configured, default_base=DATA_ROOT)
+    path = runtime_path(configured, service_root=BASE_DIR)
     path.mkdir(parents=True, exist_ok=True)
     return path
 

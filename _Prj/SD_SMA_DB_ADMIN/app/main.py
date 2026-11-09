@@ -34,6 +34,7 @@ if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
 
 from sd_sma_common import FilesystemBrowser, FilesystemBrowserError, windows_removable_roots
 from sd_sma_common.session_bridge import install_session_middleware
+from sd_sma_common.runtime_paths import resolve_data_root, runtime_path, sqlite_name
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
 BACKUP_DIR_ENV = "SD_SMA_DB_ADMIN_BACKUP_DIR"
@@ -57,12 +58,9 @@ def configure_console_logging() -> None:
 def _resolve_config_dir() -> Path:
     raw = os.getenv("SD_SMA_DB_ADMIN_CONFIG_DIR")
     if not raw:
-        return (BASE_DIR / "config").resolve()
+        return resolve_data_root() / "config/db_admin"
     value = raw.replace("${DB_ADMIN_ROOT}", str(BASE_DIR))
-    path = Path(os.path.expandvars(value))
-    if not path.is_absolute():
-        path = BASE_DIR / path
-    return path.resolve()
+    return runtime_path(value, service_root=BASE_DIR)
 
 
 CONFIG_DIR = _resolve_config_dir()
@@ -182,15 +180,16 @@ def _config_path(value: str | None, default: Path) -> Path:
     path = Path(os.path.expandvars(raw))
     if not path.is_absolute():
         path = CONFIG_DIR / path
-    return path.resolve()
+    return runtime_path(path, service_root=BASE_DIR)
 
 
 def backup_dir() -> Path:
     cfg = load_config()
     configured = (os.getenv(BACKUP_DIR_ENV) or "").strip()
     if not configured:
-        configured = str(cfg.get("backup_dir") or "${DB_ADMIN_ROOT}/backups")
-    path = _config_path(configured, BASE_DIR / "backups")
+        configured = str(cfg.get("backup_dir") or "backups")
+    path = runtime_path(configured.replace("${DB_ADMIN_ROOT}", str(BASE_DIR)).replace("${CONFIG_DIR}", str(CONFIG_DIR)),
+                        service_root=BASE_DIR)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -257,7 +256,7 @@ def resolve_output_dir(value: str | None) -> Path:
     path = Path(os.path.expandvars(raw))
     if not path.is_absolute():
         path = CONFIG_DIR / path
-    path = path.resolve()
+    path = runtime_path(path, service_root=BASE_DIR)
     path.mkdir(parents=True, exist_ok=True)
     if not path.is_dir():
         raise ValueError(f"Output directory is not available: {path}")
@@ -536,7 +535,9 @@ def ensure_mysql_connection(conn: DbConnection) -> dict[str, Any]:
 def ensure_sqlite_connection(path: str) -> dict[str, Any]:
     if not path:
         raise ValueError("sqlite_path is required")
-    with sqlite3.connect(path) as db:
+    path = sqlite_name(path, service_root=BASE_DIR)
+    uri = Path(path).as_uri() + '?mode=rw' if path != ':memory:' else path
+    with sqlite3.connect(uri, uri=uri != ':memory:') as db:
         db.execute("SELECT 1")
     return {"ok": True, "engine": "sqlite", "path": path}
 
@@ -1974,7 +1975,7 @@ def managed_storage_status() -> dict[str, Any]:
         result = {'managed': managed, 'external': not managed, 'available': True, 'version': version,
                   'size_bytes': size, 'target': f'{conn.host}:{conn.port}/{conn.database}'}
         if managed:
-            result['free_bytes'] = shutil.disk_usage(os.getenv('SD_SMA_DATA_ROOT') or BASE_DIR).free
+            result['free_bytes'] = shutil.disk_usage(resolve_data_root()).free
         return result
     except pymysql.MySQLError as error:
         code = error.args[0] if error.args else 0

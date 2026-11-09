@@ -20,7 +20,8 @@ AppId={{C54F5E47-9517-4D29-9E4B-7380996A19C4}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
-DefaultDirName={autopf}\SmartData\SD SMA
+DefaultDirName={autopf}\SmartData
+UsePreviousAppDir=UsePreviousProgramDir
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
@@ -62,11 +63,28 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -N
 [Code]
 var
   PurgeDataConfirmed: Boolean;
+  LegacyProgramRoot: String;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  LegacyProgramRoot := ExpandConstant('{autopf}\SmartData\SD SMA');
+  RegQueryStringValue(HKLM64,
+    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{C54F5E47-9517-4D29-9E4B-7380996A19C4}_is1',
+    'InstallLocation', LegacyProgramRoot);
+  if LegacyProgramRoot = '' then
+    LegacyProgramRoot := ExpandConstant('{autopf}\SmartData\SD SMA');
+  LegacyProgramRoot := RemoveBackslashUnlessRoot(LegacyProgramRoot);
+end;
+
+function UsePreviousProgramDir(): Boolean;
+begin
+  Result := CompareText(LegacyProgramRoot, ExpandConstant('{autopf}\SmartData\SD SMA')) <> 0;
+end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
-  ServiceExe: String;
   Command: String;
   InstalledVersion: String;
   Installed: Cardinal;
@@ -97,7 +115,7 @@ begin
   ExtractTemporaryFile('managed-db-config.json');
   Command := '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\database-preflight.ps1') +
     '" -Action Preflight -ProgramRoot "' + ExpandConstant('{app}') + '" -ConfigPath "' + ExpandConstant('{tmp}\managed-db-config.json') +
-    '" -ErrorFile "' + ExpandConstant('{tmp}\managed-db-preflight-error.txt') + '"';
+    '" -LegacyProgramRoot "' + LegacyProgramRoot + '" -ErrorFile "' + ExpandConstant('{tmp}\managed-db-preflight-error.txt') + '"';
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Command, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     Result := '无法执行托管数据库预检查。'
   else if ResultCode <> 0 then begin
@@ -106,32 +124,7 @@ begin
       Result := Result + #13#10 + UTF8Decode(ErrorText);
     Log(Result);
   end;
-  if Result <> '' then Exit;
-  ServiceExe := ExpandConstant('{app}\_Service\SD_SMA_Service.exe');
-  if FileExists(ServiceExe) then
-    Exec(ServiceExe, 'stop', ExpandConstant('{app}\_Service'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
-  Command := '-NoLogo -NoProfile -ExecutionPolicy Bypass -Command "' +
-    '$ports=8090,8091,8092,8093,8094; Start-Sleep -Seconds 2; ' +
-    '$busy=@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object {$ports -contains $_.LocalPort}); ' +
-    'if($busy.Count -gt 0){exit 42}"';
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Command, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-    Result := '无法执行端口预检查。'
-  else if ResultCode <> 0 then
-    Result := '端口 8090-8094 仍被旧 Launcher 或其他程序占用。请先停止旧版本后重试。';
-
-  if (Result = '') and FileExists(ServiceExe) and WizardIsTaskSelected('manualmode') then begin
-    if not Exec(ServiceExe, 'uninstall', ExpandConstant('{app}\_Service'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      Result := '无法移除旧 Windows 服务。'
-    else if ResultCode <> 0 then begin
-      // WinSW also returns nonzero when no service is installed.
-      Command := '-NoLogo -NoProfile -Command "if (Get-Service -Name SD_SMA -ErrorAction SilentlyContinue) {exit 1}"';
-      if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Command, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-        Result := '无法检查旧 Windows 服务。'
-      else if ResultCode <> 0 then
-        Result := '旧 Windows 服务仍存在，无法切换为手动启动。';
-    end;
-  end;
 end;
 
 procedure RunRequiredScript(Name: String; Arguments: String);
@@ -156,8 +149,12 @@ begin
     if ErrorFile <> '' then begin
       if LoadStringFromFile(ErrorFile, ErrorText) then
         Failure := Failure + #13#10 + UTF8Decode(ErrorText);
-      Failure := Failure + #13#10 + '初始化详情：' + ExpandConstant('{commonappdata}\SmartData\SD SMA\logs\launcher\launcher.log') + #13#10 +
-        '数据库服务日志：' + ExpandConstant('{commonappdata}\SmartData\SD SMA\logs\database');
+      Failure := Failure + #13#10 + '初始化详情：' + ExpandConstant('{commonappdata}\SmartData\logs\launcher\launcher.log') + #13#10 +
+        '数据库服务日志：' + ExpandConstant('{commonappdata}\SmartData\logs\database');
+    end;
+    if Name = 'Initialize-SD_SMA.ps1' then begin
+      if LoadStringFromFile(ExpandConstant('{commonappdata}\SmartData\logs\launcher\migration-error.txt'), ErrorText) then
+        Failure := Failure + #13#10 + UTF8Decode(ErrorText);
     end;
     Log(Failure);
     RaiseException(Failure);
@@ -167,7 +164,11 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
-    RunRequiredScript('Initialize-SD_SMA.ps1', '');
+    RunRequiredScript('Initialize-SD_SMA.ps1', '-LegacyProgramRoot "' + LegacyProgramRoot + '"');
+    if WizardIsTaskSelected('manualmode') then
+      RunRequiredScript('Rebind-SD_SMA-Services.ps1', '-LegacyProgramRoot "' + LegacyProgramRoot + '" -Manual')
+    else
+      RunRequiredScript('Rebind-SD_SMA-Services.ps1', '-LegacyProgramRoot "' + LegacyProgramRoot + '"');
     RunRequiredScript('Manage-SD_SMA-Database.ps1', '-Action Initialize');
     if WizardIsTaskSelected('servicemode') then
       RunRequiredScript('Install-SD_SMA-Service.ps1', '');
@@ -191,9 +192,11 @@ var
   DataRoot: String;
 begin
   if (CurUninstallStep = usPostUninstall) and PurgeDataConfirmed then begin
-    DataRoot := ExpandConstant('{commonappdata}\SmartData\SD SMA');
+    DataRoot := ExpandConstant('{commonappdata}\SmartData');
     Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoLogo -NoProfile -Command "Remove-Item -LiteralPath ''' + DataRoot + ''' -Recurse -Force"',
+      '-NoLogo -NoProfile -Command "$root=''' + DataRoot +
+      '''; foreach($name in ''config'',''logs'',''runtime'',''database'',''secrets'',''state'',''backups'',''ImportBox'')' +
+      '{ $target=Join-Path $root $name; if((Test-Path -LiteralPath $target) -and ((Get-Item -LiteralPath $target).Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0){Remove-Item -LiteralPath $target -Recurse -Force} }"',
       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
 end;

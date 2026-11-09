@@ -98,9 +98,9 @@ function Copy-DirectoryFiltered {
         [Parameter(Mandatory = $true)][string]$Destination,
         [string[]]$SkipDirectoryNames = @(
             ".git", ".pytest_cache", ".mypy_cache", "__pycache__", "venv", ".venv",
-            "logs", "dist", "node_modules"
+            "logs", "dist", "node_modules", "backups", "secrets", "state", "ImportBox"
         ),
-        [string[]]$SkipFileExtensions = @(".pyc", ".pyo", ".log"),
+        [string[]]$SkipFileExtensions = @(".pyc", ".pyo", ".log", ".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".db-journal", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal"),
         [string[]]$SkipRelativePrefixes = @()
     )
 
@@ -440,6 +440,7 @@ Copy-Item -LiteralPath (Join-Path $LauncherDir "launcher_supervisor.py") -Destin
 Copy-Item -LiteralPath (Join-Path $LauncherDir "launcher_security.py") -Destination $PackageLauncher -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "launcher_database.py") -Destination $PackageLauncher -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "managed_database.py") -Destination $PackageLauncher -Force
+Copy-Item -LiteralPath (Join-Path $LauncherDir "runtime_migration.py") -Destination $PackageLauncher -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "launcher_imports.py") -Destination $PackageLauncher -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "launcher_web.py") -Destination $PackageLauncher -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "launcher_settings.py") -Destination $PackageLauncher -Force
@@ -465,7 +466,7 @@ foreach ($projectName in $projectNames) {
     Copy-DirectoryFiltered `
         -Source $source `
         -Destination (Join-Path $PackageProjects $projectName) `
-        -SkipRelativePrefixes @("config\")
+        -SkipRelativePrefixes @("config\", "docs\", "runtime\queue\", "runtime\temp\", "database\sqlite\")
 }
 
 . (Join-Path $ScriptDir "database_tools.ps1")

@@ -13,7 +13,8 @@ from pathlib import Path
 import pymysql
 
 from launcher_security import DATABASE_SERVICES
-from sd_sma_common.database_control import collector_pending_outboxes, database_target
+from sd_sma_common.database_control import archive_outbox, collector_outboxes, collector_pending_outboxes, database_target
+from sd_sma_common.runtime_paths import resolve_data_root
 
 
 REQUIRED = {
@@ -109,7 +110,8 @@ class DatabaseController:
         binding = public['database_binding']
         return dict(binding=binding, legacy=binding is None, targets=targets, applying=self.applying,
                     configuration_required=self.security.database_configuration_required,
-                    managed_installed=bool(self.managed), error=public['error'], last_result=self.last_result)
+                    managed_installed=bool(self.managed), error=public['error'], last_result=self.last_result,
+                    outboxes=collector_outboxes(self.collector_dir, self.collector_cwd))
 
     def candidate(self, payload: dict) -> tuple[dict, dict[str, dict]]:
         if not isinstance(payload, dict):
@@ -178,6 +180,7 @@ class DatabaseController:
 
     def _apply(self, payload: dict) -> dict:
         binding, credentials = self.candidate(payload)
+        archive = payload.get('archive_outboxes') is True
         preflight = self._preflight(credentials)
         if not all(item['ok'] for item in preflight.values()):
             self.last_result = dict(ok=False, stage='preflight', services=preflight)
@@ -194,12 +197,14 @@ class DatabaseController:
         changed = False
         stopped = False
         resuming = False
+        archives = []
         try:
             if 'db_admin' in running:
                 self.rpc('db_admin', 'pause')
                 paused.append('db_admin')
             if 'collector_web' in running:
                 collector = self.rpc('collector_web')
+            if collector and not archive:
                 paused.append('collector_web')
                 drained = self.rpc('collector_web', 'pause')
                 sizes = drained['storage']
@@ -207,11 +212,20 @@ class DatabaseController:
                         'outbox_pending_size', 'outbox_processing_size', 'outbox_retry_size', 'outbox_dead_letter_size')
                 if any(sizes.get(key, 0) for key in keys) or drained.get('outboxes'):
                     raise RuntimeError('旧库待写或死信任务尚未清空，请恢复旧库并处理完成后重试')
-            if collector_pending_outboxes(self.collector_dir, self.collector_cwd):
+            if not archive and collector_pending_outboxes(self.collector_dir, self.collector_cwd):
                 raise RuntimeError('旧库持久化任务尚未完成，未切换数据库')
             self.supervisor.database_hold(True, initial_configuration=initial_configuration)
             stopped = True
-            self.supervisor.stop_for_database(list(DATABASE_SERVICES))
+            if archive:
+                self.supervisor.stop_for_database(list(DATABASE_SERVICES), allow_backlog=True)
+            else:
+                self.supervisor.stop_for_database(list(DATABASE_SERVICES))
+            if archive:
+                archive_root = resolve_data_root() / 'backups/queue-archive'
+                for row in collector_outboxes(self.collector_dir, self.collector_cwd):
+                    archives.append(str(archive_outbox(row, archive_root)))
+                if collector_pending_outboxes(self.collector_dir, self.collector_cwd):
+                    raise RuntimeError('仍有未归档的持久化任务')
             self.security.apply_database_binding(binding, credentials['collector_web'] if binding['mode'] == 'external' else None)
             changed = True
             self.supervisor.database_configuration_required(False)
@@ -219,7 +233,7 @@ class DatabaseController:
             resuming = True
             self._release(requested, collector)
             states = {name: self.rpc(name) for name in requested}
-            self.last_result = dict(ok=True, stage='complete', services=states, binding=binding)
+            self.last_result = dict(ok=True, stage='complete', services=states, binding=binding, archives=archives)
         except Exception as error:
             rollback = dict(ok=True, services={})
             try:
@@ -250,7 +264,7 @@ class DatabaseController:
                     pass
             self.last_result = dict(ok=False, stage='rollback' if changed or stopped else 'quiesce',
                                     error=str(error) if isinstance(error, RuntimeError) else '数据库切换失败',
-                                    rollback=rollback, binding=self.security.public_credentials()['database_binding'],
+                                    rollback=rollback, archives=archives, binding=self.security.public_credentials()['database_binding'],
                                     services={row['name']: row for row in self.supervisor.status()['services']})
         finally:
             self.supervisor.database_hold(False)

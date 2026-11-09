@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import uuid
 import webbrowser
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -33,21 +34,8 @@ def resolve_launcher_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
-def resolve_data_root(package_root: Path) -> Path:
-    """Return the writable runtime root (ProgramData for service installs)."""
-    override = os.environ.get("SD_SMA_DATA_ROOT", "").strip()
-    if not override:
-        return package_root.resolve()
-    expanded = os.path.expandvars(override)
-    return Path(expanded).resolve()
-
-
 LAUNCHER_DIR = resolve_launcher_dir()
 PACKAGE_ROOT = LAUNCHER_DIR.parent
-DATA_ROOT = resolve_data_root(PACKAGE_ROOT)
-DEFAULT_CONFIG = LAUNCHER_DIR / "launcher_config.json"
-LAUNCHER_LOG_DIR = DATA_ROOT / "logs" / "launcher"
-LAUNCHER_LOG_FILE = LAUNCHER_LOG_DIR / "launcher.log"
 COMMON_ROOT = PACKAGE_ROOT / "_Prj" / "SD_SMA_COMMON"
 if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
@@ -55,7 +43,8 @@ if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
 from launcher_imports import ConfigImportManager  # noqa: E402
 from launcher_security import LauncherSecurityStore  # noqa: E402
 from launcher_database import DatabaseController  # noqa: E402
-from managed_database import ManagedDatabase  # noqa: E402
+from managed_database import ManagedDatabase
+from runtime_migration import migrate_runtime  # noqa: E402
 from launcher_settings import (  # noqa: E402
     NETWORK_HOSTS,
     NetworkAccessController,
@@ -65,6 +54,15 @@ from launcher_settings import (  # noqa: E402
 from launcher_supervisor import ServiceSupervisor  # noqa: E402
 from launcher_web import ManagementServer, create_management_app  # noqa: E402
 from sd_sma_common.session_bridge import load_or_create_secret  # noqa: E402
+from sd_sma_common.runtime_paths import resolve_data_root, runtime_path  # noqa: E402
+from sd_sma_common.service_runtime import SERVICE_STOP_SECONDS  # noqa: E402
+
+DATA_ROOT = resolve_data_root(PACKAGE_ROOT)
+DEFAULT_CONFIG = LAUNCHER_DIR / "launcher_config.json"
+LAUNCHER_LOG_DIR = DATA_ROOT / "logs" / "launcher"
+LAUNCHER_LOG_FILE = LAUNCHER_LOG_DIR / "launcher.log"
+LAUNCHER_STOP_FILE = DATA_ROOT / "runtime" / "launcher.stop"
+
 
 DEFAULT_SERVICE_LOG_MAX_BYTES = 5 * 1024 * 1024
 DEFAULT_SERVICE_LOG_BACKUP_COUNT = 5
@@ -176,6 +174,8 @@ class ServiceProcess:
     process: subprocess.Popen
     log_file: Any
     log_pump: Any = None
+    stop_file: Path | None = None
+    stop_error: str = ""
 
 
 class WindowsProcessJob:
@@ -564,6 +564,8 @@ def resolve_service_env(service: dict[str, Any]) -> dict[str, str]:
             path = Path(expanded)
             if not path.is_absolute():
                 path = DATA_ROOT / path
+            if env_key.endswith(('_CONFIG_DIR', '_LOG_DIR', '_BACKUP_DIR')):
+                path = runtime_path(path, root=DATA_ROOT, package_root=PACKAGE_ROOT)
             expanded = str(path.resolve())
         resolved[env_key] = expanded
     return resolved
@@ -934,16 +936,9 @@ def start_service(python: Path, config: dict[str, Any], service: dict[str, Any])
             **service_env,
             "SD_SMA_RUNTIME_PASSWORD": os.environ.get("SD_SMA_RUNTIME_PASSWORD", "123"),
         }
-    command = [
-        str(python),
-        "-m",
-        "uvicorn",
-        app,
-        "--host",
-        host,
-        "--port",
-        str(port),
-    ]
+    stop_file = DATA_ROOT / "runtime" / "temp" / f"{name}-{uuid.uuid4().hex}.stop"
+    service_env["SD_SMA_SERVICE_STOP_FILE"] = str(stop_file)
+    command = [str(python), "-m", "sd_sma_common.service_runtime", app, host, str(port)]
 
     print(f"[start] {title}: http://{host}:{port}")
     print(f"[start] log: {log_path} (rotate {DEFAULT_SERVICE_LOG_MAX_BYTES // (1024 * 1024)}MB x{DEFAULT_SERVICE_LOG_BACKUP_COUNT})")
@@ -959,6 +954,8 @@ def start_service(python: Path, config: dict[str, Any], service: dict[str, Any])
         encoding="utf-8",
         errors="replace",
         bufsize=1,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+        start_new_session=os.name != "nt",
     )
     if os.name == "nt" and not _PROCESS_JOB.assign(process):
         print(f"[job] warning: could not attach {title} to launcher Job Object")
@@ -977,6 +974,7 @@ def start_service(python: Path, config: dict[str, Any], service: dict[str, Any])
         process=process,
         log_file=log_writer,
         log_pump=log_pump,
+        stop_file=stop_file,
     )
 
 
@@ -1049,18 +1047,31 @@ def close_service_handles(proc: ServiceProcess) -> None:
 
 
 def terminate_processes(processes: list[ServiceProcess]) -> None:
-    for proc in processes:
-        if proc.process.poll() is None:
-            print(f"[stop] {proc.title}")
+    active = [proc for proc in processes if proc.process.poll() is None]
+    for proc in active:
+        print(f"[stop] {proc.title}")
+        if proc.stop_file is not None:
+            proc.stop_file.touch()
+        else:
             proc.process.terminate()
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + SERVICE_STOP_SECONDS
     for proc in processes:
-        while proc.process.poll() is None and time.monotonic() < deadline:
-            time.sleep(0.2)
-        if proc.process.poll() is None:
-            print(f"[stop] force kill: {proc.title}")
+        try:
+            if proc in active:
+                proc.process.wait(timeout=max(0, deadline - time.monotonic()))
+                if proc.process.returncode:
+                    proc.stop_error = f"{proc.title} 停机未完全入库（退出码 {proc.process.returncode}），请检查队列与日志"
+        except subprocess.TimeoutExpired:
+            proc.stop_error = f"{proc.title} 停机超时，入库结果未知"
             proc.process.kill()
-        close_service_handles(proc)
+            proc.process.wait(timeout=5)
+        finally:
+            if proc.stop_error:
+                print(f"[stop] {proc.stop_error}: {proc.log_path}")
+            if proc.stop_file:
+                proc.stop_file.unlink(missing_ok=True)
+                proc.stop_file.with_suffix('.result').unlink(missing_ok=True)
+            close_service_handles(proc)
 
 
 def monitor(
@@ -1204,6 +1215,9 @@ def wait_for_supervisor_ready(supervisor: ServiceSupervisor, timeout_seconds: fl
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="SD SMA unified launcher")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG), help="Path to launcher_config.json")
+    parser.add_argument("--request-stop", action="store_true", help="Request graceful Launcher shutdown")
+    parser.add_argument("--migrate-data", nargs=2, metavar=("OLD_PROGRAM", "OLD_DATA"))
+    parser.add_argument("--prepare-runtime", action="store_true", help="Set bundled Python paths during installation")
     parser.add_argument("--check", action="store_true", help="Only check Python and package dependencies")
     parser.add_argument("--smoke", action="store_true", help="Start services, wait for health checks, then stop")
     parser.add_argument("--install-missing", action="store_true", help="Install missing dependencies before start")
@@ -1215,7 +1229,29 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    if args.request_stop:
+        LAUNCHER_STOP_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LAUNCHER_STOP_FILE.touch()
+        return 0
+    if args.migrate_data:
+        try:
+            migrate_runtime(PACKAGE_ROOT, DATA_ROOT, *(Path(value).resolve() for value in args.migrate_data))
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"[migration] {exc}", file=sys.stderr)
+            LAUNCHER_LOG_DIR.mkdir(parents=True, exist_ok=True)
+            with (LAUNCHER_LOG_DIR / "migration-error.txt").open("w", encoding="utf-8") as error:
+                error.write(str(exc))
+            return 1
+        return 0
+    if args.prepare_runtime:
+        repair_bundled_venv()
+        return 0
     _SHUTDOWN_EVENT.clear()
+    os.environ["SD_SMA_DATA_ROOT"] = str(DATA_ROOT)
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    temp_dir = DATA_ROOT / "runtime" / "temp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    os.environ.update(TEMP=str(temp_dir), TMP=str(temp_dir))
     install_signal_handlers(_SHUTDOWN_EVENT)
     launcher_log = setup_launcher_file_logging()
     print(f"[log] launcher file: {launcher_log}")
@@ -1223,7 +1259,7 @@ def main() -> int:
 
     config_path = resolve_path(args.config, base=Path.cwd()) if args.config != str(DEFAULT_CONFIG) else DEFAULT_CONFIG
     config = load_json(config_path)
-    install_missing = args.install_missing or bool(config.get("auto_install_missing", False))
+    install_missing = not os.getenv("SD_SMA_INSTALLED") and (args.install_missing or bool(config.get("auto_install_missing", False)))
 
     try:
         database_settings = config.get("managed_database", {})
@@ -1241,7 +1277,7 @@ def main() -> int:
                     database.wait_ready(credential)
             print("[database] ok")
             return 0
-        if repair_bundled_venv():
+        if not os.getenv("SD_SMA_INSTALLED") and repair_bundled_venv():
             print(f"[env] repaired bundled Python paths: {PACKAGE_ROOT / '.venv' / 'pyvenv.cfg'}")
         python = find_python(config)
         check_environment(python, config, install_missing=install_missing)
@@ -1286,6 +1322,7 @@ def main() -> int:
         app = create_management_app(supervisor, security, importer, LAUNCHER_DIR / "static", network, database_controller)
         management_server = ManagementServer(app, host=management_host, port=management_port)
         network.attach_management_server(management_server)
+        LAUNCHER_STOP_FILE.unlink(missing_ok=True)
         try:
             management_server.start()
             local_management_url = f"http://127.0.0.1:{management_port}"
@@ -1294,22 +1331,24 @@ def main() -> int:
             if args.smoke:
                 if not wait_for_supervisor_ready(supervisor):
                     raise RuntimeError("One or more managed services did not become ready")
-                print("[smoke] ok")
-                return 0
-            if not args.no_browser and bool(config.get("open_browser", True)):
-                webbrowser.open(local_management_url)
-            resource_monitor = make_resource_monitor(config)
-            print("")
-            print("Launcher management is running. Press Ctrl+C to stop.")
-            while not _SHUTDOWN_EVENT.wait(0.5):
-                if management_server.thread is not None and not management_server.thread.is_alive():
-                    raise RuntimeError("Launcher management server exited unexpectedly")
-                if resource_monitor is not None:
-                    resource_monitor.maybe_sample(supervisor.processes())
-            return 0
+            else:
+                if not args.no_browser and bool(config.get("open_browser", True)):
+                    webbrowser.open(local_management_url)
+                resource_monitor = make_resource_monitor(config)
+                print("")
+                print("Launcher management is running. Press Ctrl+C to stop.")
+                while not _SHUTDOWN_EVENT.wait(0.5) and not LAUNCHER_STOP_FILE.is_file():
+                    if management_server.thread is not None and not management_server.thread.is_alive():
+                        raise RuntimeError("Launcher management server exited unexpectedly")
+                    if resource_monitor is not None:
+                        resource_monitor.maybe_sample(supervisor.processes())
         finally:
             management_server.stop()
-            supervisor.shutdown()
+            clean = supervisor.shutdown(terminate_processes)
+            LAUNCHER_STOP_FILE.unlink(missing_ok=True)
+        if args.smoke and clean:
+            print("[smoke] ok")
+        return 0 if clean else 1
     except KeyboardInterrupt:
         print("")
         print("[stop] interrupted")

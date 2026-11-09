@@ -56,6 +56,7 @@ if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
 from sd_sma_common.session_bridge import install_session_middleware
+from sd_sma_common.runtime_paths import resolve_data_root, runtime_path
 from sd_sma_common.database_settings import database_credentials_from_env
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
@@ -80,13 +81,10 @@ def _resolve_config_dir(env_name: str, default: Path) -> Path:
     if not raw:
         return default.resolve()
     value = raw.replace("${QUERY_WEB_ROOT}", str(BASE_DIR))
-    path = Path(os.path.expandvars(value))
-    if not path.is_absolute():
-        path = BASE_DIR / path
-    return path.resolve()
+    return runtime_path(value, service_root=BASE_DIR)
 
 
-CONFIG_DIR = _resolve_config_dir("SD_SMA_QUERY_WEB_CONFIG_DIR", BASE_DIR / "config")
+CONFIG_DIR = _resolve_config_dir("SD_SMA_QUERY_WEB_CONFIG_DIR", resolve_data_root() / "config/query_web")
 APP_SETTINGS_PATH = CONFIG_DIR / "app_settings.json"
 QUERY_VIEW_CONFIG_PATH = CONFIG_DIR / "query_view_config.json"
 PLUGIN_CONFIG_PATH = CONFIG_DIR / "plugins_config.json"

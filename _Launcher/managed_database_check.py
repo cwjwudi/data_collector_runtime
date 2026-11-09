@@ -171,7 +171,7 @@ def live(home, port):
         database._run = original_run
         database.initialize()
         assert database._load()['passwords'] == before['passwords']
-        assert not (database.data_root / 'database.initializing').exists()
+        assert not (database.directory.with_name('mariadb.initializing')).exists()
         secret_bytes = database.secret_file.read_bytes()
         database.initialize()
         assert database.secret_file.read_bytes() == secret_bytes

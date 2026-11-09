@@ -17,6 +17,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.db_manager import DatabaseManager
 from database.persistent_queue import PersistentQueueStore
+from pathlib import Path
+from sd_sma_common.runtime_paths import DEFAULT_OUTBOX, runtime_path
+from sd_sma_common.database_control import database_target
+from sd_sma_common.service_runtime import HOST_STOP_SECONDS
 
 # 字典字段单批去重值上限：超过视为误配高频列（预期字典表只几十条）
 _DICT_FIELD_BATCH_CAP = 1000
@@ -38,6 +42,7 @@ class DataStorageProcessor:
         insert_feedback_callback: Optional[Callable[[str, str, int], Awaitable[bool]]] = None,
         persistent_queue_config: Optional[Dict[str, Any]] = None,
         max_queue_size: int = 100000,
+        recovery_path: Optional[Path] = None,
     ):
         """
         初始化数据存储处理器
@@ -64,6 +69,9 @@ class DataStorageProcessor:
         self.data_queue = deque()
         self.retry_queue = deque()
         self.dead_letter_queue = deque()
+        self._inflight = []
+        self.recovery_path = recovery_path
+        self.shutdown_result = None
         self.max_queue_size = max(1, int(max_queue_size))
         self.persistent_queue_config = dict(persistent_queue_config or {})
         self.persistent_store: Optional[PersistentQueueStore] = None
@@ -90,8 +98,8 @@ class DataStorageProcessor:
                 or os.getenv("SD_SMA_DB_RETRY_INTERVAL", "1.0")
             ),
         )
-        self.shutdown_flush_timeout_seconds = max(
-            0.0, float(os.getenv("SD_SMA_SHUTDOWN_FLUSH_TIMEOUT", "30.0"))
+        self.shutdown_flush_timeout_seconds = min(
+            HOST_STOP_SECONDS - 30, max(0.0, float(os.getenv("SD_SMA_SHUTDOWN_FLUSH_TIMEOUT", "30.0")))
         )
         self._retry_ready_at = 0.0
         self.outbox_cleanup_interval_seconds = max(
@@ -102,7 +110,9 @@ class DataStorageProcessor:
         self.metrics: Counter[str] = Counter()
         if self.persistent_queue_config.get("enabled", False):
             self.persistent_store = PersistentQueueStore(
-                self.persistent_queue_config.get("path", "runtime/queue/collector_outbox.db"),
+                runtime_path(self.persistent_queue_config.get("path") or DEFAULT_OUTBOX,
+                             service_root=Path(__file__).resolve().parents[1]),
+                target=database_target(db_manager.db_config) if isinstance(getattr(db_manager, 'db_config', None), dict) else None,
                 synchronous=self.persistent_queue_config.get("synchronous", "FULL"),
                 busy_timeout_ms=self.persistent_queue_config.get("busy_timeout_ms", 5000),
                 max_queue_rows=self.persistent_queue_config.get("max_queue_rows", 1_000_000),
@@ -117,10 +127,9 @@ class DataStorageProcessor:
         Args:
             collection_data: 采集的数据
         """
-        queued_data = collection_data
+        queued_data = dict(collection_data)
         if self.persistent_store is not None:
             record_id = self.persistent_store.enqueue(collection_data)
-            queued_data = dict(collection_data)
             queued_data["_outbox_id"] = record_id
             self.metrics["outbox_rows_accepted"] += 1
         elif len(self.data_queue) >= self.max_queue_size:
@@ -201,50 +210,81 @@ class DataStorageProcessor:
         self.processing_task = asyncio.create_task(self._process_data_loop())
         self.logger.info("数据存储处理器已启动")
     
-    async def stop_processing(self) -> None:
-        """Stop processing after a bounded, table-safe flush of both deques."""
+    async def stop_processing(self) -> dict:
+        """Drain while the target is available, then report and preserve everything left."""
+        if self.shutdown_result is not None:
+            return self.shutdown_result
         self.running = False
-        ev = self._batch_ready_event
-        if ev is not None:
-            ev.set()
-        if self.processing_task:
-            try:
-                await asyncio.wait_for(
-                    asyncio.shield(self.processing_task),
-                    timeout=max(0.1, self.shutdown_flush_timeout_seconds),
-                )
-            except asyncio.TimeoutError:
-                self.processing_task.cancel()
-                await asyncio.gather(self.processing_task, return_exceptions=True)
-            except asyncio.CancelledError:
-                pass
-            self.processing_task = None
-
+        if self._batch_ready_event:
+            self._batch_ready_event.set()
         deadline = time.monotonic() + self.shutdown_flush_timeout_seconds
-        while self.data_queue or self.retry_queue:
-            pending = list(self.retry_queue) + list(self.data_queue)
-            self.retry_queue.clear()
-            self.data_queue.clear()
-            self.metrics["shutdown_rows_flush_attempted"] += len(pending)
-            await self._process_batch(pending, requeue_db_failures=True)
-            if not self.data_queue and not self.retry_queue:
-                break
-            if time.monotonic() >= deadline:
-                break
-            await asyncio.sleep(min(self.retry_interval_seconds, max(0.0, deadline - time.monotonic())))
+        reason = ''
+        try:
+            if self.processing_task:
+                await asyncio.wait_for(asyncio.shield(self.processing_task),
+                                       timeout=max(0.1, deadline - time.monotonic()))
+                self.processing_task = None
+            while not self._inflight:
+                self._restore_ready_outbox_rows(include_delayed=True)
+                pending = [*self.retry_queue, *self.data_queue]
+                if not pending:
+                    break
+                self.retry_queue.clear()
+                self.data_queue.clear()
+                self.metrics["shutdown_rows_flush_attempted"] += len(pending)
+                self.processing_task = asyncio.create_task(self._process_batch(pending, requeue_db_failures=True))
+                await asyncio.wait_for(asyncio.shield(self.processing_task),
+                                       timeout=max(0.1, deadline - time.monotonic()))
+                self.processing_task = None
+                if time.monotonic() >= deadline:
+                    break
+                if self.data_queue or self.retry_queue:
+                    await asyncio.sleep(min(self.retry_interval_seconds, max(0.0, deadline - time.monotonic())))
+        except asyncio.TimeoutError:
+            reason = 'shutdown flush timed out'
+        except Exception:
+            reason = 'shutdown flush failed'
+            self.logger.exception("停机刷新失败")
 
-        remaining = len(self.data_queue) + len(self.retry_queue)
+        if self.processing_task and not self.processing_task.done():
+            self.processing_task.cancel()
+            await asyncio.gather(self.processing_task, return_exceptions=True)
+        self.processing_task = None
+        metrics = self.get_runtime_metrics()
+        counts = {
+            name: metrics[f'outbox_{name}_size']
+            for name in ('pending', 'processing', 'retry', 'dead_letter', 'completed')
+        } if self.persistent_store else {
+            'pending': len(self.data_queue), 'processing': len(self._inflight),
+            'retry': len(self.retry_queue), 'dead_letter': len(self.dead_letter_queue),
+            'completed': 0,
+        }
+        remaining = sum(counts[name] for name in ('pending', 'processing', 'retry', 'dead_letter'))
         self.metrics["shutdown_rows_remaining"] = remaining
-        if remaining:
-            self.logger.error(
-                "停机刷新超时，内存中仍有 %s 行未写入数据库: data_queue=%s, retry_queue=%s",
-                remaining,
-                len(self.data_queue),
-                len(self.retry_queue),
-            )
-        else:
-            self.logger.info("停机前所有内存队列数据均已刷新")
+        if remaining and not reason:
+            reason = 'database write failed or dead letters remain'
+        recovery = None
+        if self.persistent_store is not None:
+            self.persistent_store.close()
+            self.persistent_store = None
+            self.data_queue.clear()
+            self.retry_queue.clear()
+            self.dead_letter_queue.clear()
+            self._inflight.clear()
+        elif remaining and self.recovery_path is not None:
+            try:
+                self._preserve_memory_rows(reason)
+                recovery = str(self.recovery_path)
+            except Exception:
+                reason = 'failed to persist memory queue; records remain in memory'
+                self.logger.exception("内存积压落盘失败")
 
+        self.shutdown_result = dict(ok=not remaining and not reason, remaining=remaining, counts=counts,
+                                    reason=reason, recovery=recovery)
+        if not self.shutdown_result["ok"]:
+            self.logger.error("停机刷新未完成: %s", self.shutdown_result)
+        else:
+            self.logger.info("停机队列已排空")
         self._batch_ready_event = None
         self._group_flush_requests.clear()
         self.ensured_tables.clear()
@@ -252,13 +292,26 @@ class DataStorageProcessor:
         self.current_batch_context = None
         self._closed_batch_context = None
         self._batch_close_flush_requested = False
-        self.logger.info("数据存储处理器已停止，remaining=%s", remaining)
+        return self.shutdown_result
 
-        if self.persistent_store is not None:
-            self._run_outbox_maintenance_if_due(force=True)
+    def _preserve_memory_rows(self, reason: str) -> None:
+        store = PersistentQueueStore(self.recovery_path, target=database_target(self.db_manager.db_config))
+        try:
+            store.save_shutdown_rows({
+                'pending': self.data_queue, 'retry': self.retry_queue,
+                'processing': self._inflight, 'dead_letter': self.dead_letter_queue,
+            }, reason)
+        finally:
+            store.close()
+        self.data_queue.clear()
+        self.retry_queue.clear()
+        self._inflight.clear()
+        self.dead_letter_queue.clear()
 
     async def drain_for_database_switch(self) -> dict:
         """Producer must already be paused; retain failed rows and batch context on refusal."""
+        if self.shutdown_result is not None:
+            return self.get_runtime_metrics()
         self.running = False
         if self._batch_ready_event:
             self._batch_ready_event.set()
@@ -449,6 +502,8 @@ class DataStorageProcessor:
                 break
             except Exception as e:
                 self.logger.error(f"数据处理过程中发生错误: {e}", exc_info=True)
+                if self._inflight:
+                    raise
                 await asyncio.sleep(5)
 
     async def _wait_for_batch_ready_or_timeout(self, timeout: float) -> None:
@@ -503,9 +558,6 @@ class DataStorageProcessor:
         """
         按组分别处理数据
         """
-        # 按组分组数据
-        grouped_data = {}
-        
         # 先收集所有可以处理的数据
         temp_queue = list(self.data_queue)
         processable_data = []
@@ -547,115 +599,52 @@ class DataStorageProcessor:
         for data_item in unprocessable_data:
             self.data_queue.append(data_item)
         
-        # 按组处理可处理的数据
-        grouped_processable = {}
-        for data_item in processable_data:
-            group_name = data_item['group_name']
-            if group_name not in grouped_processable:
-                grouped_processable[group_name] = []
-            grouped_processable[group_name].append(data_item)
-        
-        process_order = list(grouped_processable.keys())
-        if self.batch_master_group_name in grouped_processable:
-            process_order.remove(self.batch_master_group_name)
-            process_order.insert(0, self.batch_master_group_name)
+        await self._process_batch(processable_data, requeue_db_failures=True, to_data_queue=True)
 
-        # 分别处理每个组的数据
-        for group_name in process_order:
-            group_data_list = grouped_processable[group_name]
-            is_requested_flush = group_name in requested_groups
-            self._outbox_mark_processing(group_data_list)
-            outcomes = await self._process_group_data(group_name, group_data_list)
-            if outcomes.get(self.STATUS_DB_ERROR, 0):
-                if self._outbox_mark_retry(group_data_list, "target database write failed"):
-                    self._requeue_failed_batch(group_data_list, to_data_queue=True)
-                else:
-                    self._retain_dead_letter(group_data_list)
-                    self._group_flush_requests.discard(group_name)
-            elif outcomes.get(self.STATUS_OTHER_ERROR, 0):
-                self._outbox_mark_dead_letter(group_data_list, "non-retryable data conversion error")
-                self._retain_dead_letter(group_data_list)
-                self._group_flush_requests.discard(group_name)
-            else:
-                self._outbox_mark_completed(group_data_list)
-                self._group_flush_requests.discard(group_name)
-                if is_requested_flush:
-                    self.metrics["group_flush_rows_committed"] += len(group_data_list)
-                    self.logger.info(
-                        "采集组 %s 停用缓存已立即写入: rows=%s",
-                        group_name,
-                        len(group_data_list),
-                    )
-
-        if self._batch_close_flush_requested:
-            self.current_batch_context = None
-            self._closed_batch_context = None
-            self._batch_close_flush_requested = False
-    
     async def _process_batch(
         self,
         batch_data: List[Dict[str, Any]],
         *,
         requeue_db_failures: bool = False,
+        to_data_queue: bool = False,
     ) -> Dict[str, int]:
-        """
-        处理一批数据
-        
-        Args:
-            batch_data: 批量数据列表
-        """
-        if not batch_data:
-            return self._empty_outcomes()
-        
-        try:
-            # 按组名分组数据，确保每个组的数据单独处理
-            grouped_data = {}
-            for data_item in batch_data:
-                group_name = data_item['group_name']
-                if group_name not in grouped_data:
-                    grouped_data[group_name] = []
-                grouped_data[group_name].append(data_item)
-            
-            process_order = list(grouped_data.keys())
-            if self.batch_master_group_name in grouped_data:
-                process_order.remove(self.batch_master_group_name)
-                process_order.insert(0, self.batch_master_group_name)
+        groups = {}
+        for item in batch_data:
+            groups.setdefault(item['group_name'], []).append(item)
+        if self.batch_master_group_name in groups:
+            master = self.batch_master_group_name
+            groups = {master: groups.pop(master), **groups}
 
-            # 分别处理每个组的数据
-            totals = self._empty_outcomes()
-            for group_name in process_order:
-                group_data_list = grouped_data[group_name]
-                self._outbox_mark_processing(group_data_list)
-                outcomes = await self._process_group_data(group_name, group_data_list)
-                for status, count in outcomes.items():
-                    totals[status] += count
-                if requeue_db_failures and outcomes.get(self.STATUS_DB_ERROR, 0):
-                    if self._outbox_mark_retry(group_data_list, "target database write failed"):
-                        self._requeue_failed_batch(group_data_list)
-                    else:
-                        self._retain_dead_letter(group_data_list)
-                elif outcomes.get(self.STATUS_OTHER_ERROR, 0):
-                    self._outbox_mark_dead_letter(group_data_list, "non-retryable data conversion error")
-                    self._retain_dead_letter(group_data_list)
-                else:
-                    self._outbox_mark_completed(group_data_list)
+        self._inflight = [row for rows in groups.values() for row in rows]
+        totals = self._empty_outcomes()
+        for group, rows in groups.items():
+            statuses = {}
+            self._outbox_mark_processing(rows)
+            outcomes = await self._process_group_data(group, rows, statuses=statuses)
+            for status, count in outcomes.items():
+                totals[status] += count
+            committed = [row for row in rows if statuses.get(id(row)) in (self.STATUS_SUCCESS, self.STATUS_UNIQUE_CONFLICT)]
+            invalid = [row for row in rows if statuses.get(id(row)) == self.STATUS_OTHER_ERROR]
+            failed = [row for row in rows if statuses.get(id(row), self.STATUS_DB_ERROR) == self.STATUS_DB_ERROR]
+            self._outbox_mark_completed(committed)
+            self._outbox_mark_dead_letter(invalid, "non-retryable data conversion error")
+            self._retain_dead_letter(invalid)
+            retry = failed and requeue_db_failures and self._outbox_mark_retry(failed, "target database write failed")
+            if retry:
+                self._requeue_failed_batch(failed, to_data_queue=to_data_queue)
+            else:
+                self._retain_dead_letter(failed)
+                if group in self._group_flush_requests and len(committed) == len(rows):
+                    self.metrics["group_flush_rows_committed"] += len(committed)
+                self._group_flush_requests.discard(group)
+            del self._inflight[:len(rows)]
+            await self._write_insert_feedback_by_outcome(group, outcomes)
 
-            if self._batch_close_flush_requested:
-                self.current_batch_context = None
-                self._closed_batch_context = None
-                self._batch_close_flush_requested = False
-            return totals
-            
-        except Exception as e:
-            self.logger.error(f"批处理数据失败: {e}", exc_info=True)
-            if requeue_db_failures:
-                if self._outbox_mark_retry(batch_data, str(e)):
-                    self._requeue_failed_batch(batch_data)
-                else:
-                    self._retain_dead_letter(batch_data)
-            outcomes = self._empty_outcomes()
-            outcomes[self.STATUS_DB_ERROR] = len(batch_data)
-            return outcomes
+        if self._batch_close_flush_requested:
+            self.current_batch_context = None
+            self._closed_batch_context = None
+            self._batch_close_flush_requested = False
+        return totals
 
     def _empty_outcomes(self) -> Dict[str, int]:
         return {
@@ -703,10 +692,10 @@ class DataStorageProcessor:
             self.persistent_store.mark_dead_letter(ids, error)
             self.metrics["outbox_rows_dead_letter"] += len(ids)
 
-    def _restore_ready_outbox_rows(self) -> int:
+    def _restore_ready_outbox_rows(self, *, include_delayed=False) -> int:
         if self.persistent_store is None:
             return 0
-        restored = self.persistent_store.load_ready()
+        restored = self.persistent_store.load_ready(include_delayed=include_delayed)
         known_ids = {
             item.get("_outbox_id")
             for item in (*self.data_queue, *self.retry_queue, *self.dead_letter_queue)
@@ -777,7 +766,7 @@ class DataStorageProcessor:
         )
     
     def _collect_dict_values(
-        self, group_name: str, group_data_list: List[Dict[str, Any]]
+        self, group_name: str, group_data_list: List[Dict[str, Any]], *, statuses=None
     ) -> Dict[str, set]:
         """收集本批次中字典字段的去重值。
 
@@ -804,7 +793,7 @@ class DataStorageProcessor:
         return collected
 
     async def _sync_dict_fields(
-        self, group_name: str, group_data_list: List[Dict[str, Any]]
+        self, group_name: str, group_data_list: List[Dict[str, Any]], *, statuses=None
     ) -> None:
         """把本批次的字典字段值幂等写入 dict_<field> 表；失败只告警，不影响主数据落库。"""
         try:
@@ -830,7 +819,7 @@ class DataStorageProcessor:
             self.logger.warning("组 %s 字典字段同步失败", group_name, exc_info=True)
 
     async def _process_group_data(
-        self, group_name: str, group_data_list: List[Dict[str, Any]]
+        self, group_name: str, group_data_list: List[Dict[str, Any]], *, statuses=None
     ) -> Dict[str, int]:
         """
         处理单个组的数据
@@ -839,6 +828,9 @@ class DataStorageProcessor:
             group_name: 组名
             group_data_list: 该组的数据列表
         """
+        direct = statuses is None
+        if direct:
+            statuses = {}
         try:
             if not group_data_list:
                 return self._empty_outcomes()
@@ -869,7 +861,7 @@ class DataStorageProcessor:
             # 普通数据组不需要逐条唯一性检查或批次 upsert，先完成转换，
             # 再按目标表和列集合交给数据库驱动 executemany，一批只提交一次事务。
             if not unique_key_point and not batch_upsert_config:
-                outcome_counts = await self._bulk_insert_group_data(group_name, group_data_list)
+                outcome_counts = await self._bulk_insert_group_data(group_name, group_data_list, statuses)
                 total_records = sum(outcome_counts.values())
                 self.logger.debug(
                     "组 %s 批量插入完成: success=%s, unique_conflict=%s, db_error=%s, other_error=%s, total=%s",
@@ -880,7 +872,8 @@ class DataStorageProcessor:
                     outcome_counts[self.STATUS_OTHER_ERROR],
                     total_records,
                 )
-                await self._write_insert_feedback_by_outcome(group_name, outcome_counts)
+                if direct:
+                    await self._write_insert_feedback_by_outcome(group_name, outcome_counts)
                 self._record_storage_outcomes(outcome_counts)
                 return outcome_counts
 
@@ -888,6 +881,7 @@ class DataStorageProcessor:
                 table_name = self._get_table_name_for_data_item(group_name, data_item)
                 if not self._is_table_ready_for_insert(table_name):
                     if table_name in runtime_table_checks:
+                        statuses[id(data_item)] = self.STATUS_DB_ERROR
                         outcome_counts[self.STATUS_DB_ERROR] += 1
                         continue
                     runtime_table_checks.add(table_name)
@@ -895,11 +889,13 @@ class DataStorageProcessor:
                         self._ensure_group_table, group_name, table_name=table_name
                     ):
                         self.logger.error("组 %s 的目标表运行期检查失败: %s", group_name, table_name)
+                        statuses[id(data_item)] = self.STATUS_DB_ERROR
                         outcome_counts[self.STATUS_DB_ERROR] += 1
                         continue
 
                 insert_data = self._convert_to_db_format(data_item)
                 if not insert_data:
+                    statuses[id(data_item)] = self.STATUS_OTHER_ERROR
                     outcome_counts[self.STATUS_OTHER_ERROR] += 1
                     continue
 
@@ -924,6 +920,7 @@ class DataStorageProcessor:
                                 f"组 {group_name} 配置了 unique_key_point={unique_key_point}，"
                                 f"但当前记录该值为空，按失败处理"
                             )
+                        statuses[id(data_item)] = self.STATUS_OTHER_ERROR
                         outcome_counts[self.STATUS_OTHER_ERROR] += 1
                         continue
                     try:
@@ -941,8 +938,10 @@ class DataStorageProcessor:
                                     insert_data,
                                     batch_upsert_config,
                                 )
+                                statuses[id(data_item)] = handled_status
                                 outcome_counts[handled_status] += 1
                             else:
+                                statuses[id(data_item)] = self.STATUS_UNIQUE_CONFLICT
                                 outcome_counts[self.STATUS_UNIQUE_CONFLICT] += 1
                                 self.logger.warning(
                                     f"组 {group_name} 唯一性冲突，跳过插入: {unique_key_point}={unique_value}"
@@ -965,10 +964,12 @@ class DataStorageProcessor:
                             f"组 {group_name} 唯一性校验失败: {query_error}",
                             exc_info=True
                         )
+                        statuses[id(data_item)] = self.STATUS_DB_ERROR
                         outcome_counts[self.STATUS_DB_ERROR] += 1
                         continue
 
                 if await asyncio.to_thread(self.db_manager.execute_insert, table_name, insert_data):
+                    statuses[id(data_item)] = self.STATUS_SUCCESS
                     outcome_counts[self.STATUS_SUCCESS] += 1
                     if batch_upsert_config and unique_key_point:
                         end_time_point = batch_upsert_config.get("end_time_point")
@@ -990,6 +991,7 @@ class DataStorageProcessor:
                                     data_item.get('collection_time'),
                                 )
                 else:
+                    statuses[id(data_item)] = self.STATUS_DB_ERROR
                     outcome_counts[self.STATUS_DB_ERROR] += 1
 
             total_records = sum(outcome_counts.values())
@@ -1004,23 +1006,18 @@ class DataStorageProcessor:
                 table_name,
             )
 
-            await self._write_insert_feedback_by_outcome(group_name, outcome_counts)
+            if direct:
+                await self._write_insert_feedback_by_outcome(group_name, outcome_counts)
             self._record_storage_outcomes(outcome_counts)
             return outcome_counts
             
         except Exception as e:
             self.logger.error(f"处理组 {group_name} 数据失败: {e}", exc_info=True)
-            await self._write_insert_feedback_by_outcome(
-                group_name,
-                {
-                    self.STATUS_SUCCESS: 0,
-                    self.STATUS_UNIQUE_CONFLICT: 0,
-                    self.STATUS_DB_ERROR: 0,
-                    self.STATUS_OTHER_ERROR: 1,
-                },
-            )
             outcomes = self._empty_outcomes()
-            outcomes[self.STATUS_DB_ERROR] = len(group_data_list)
+            for row in group_data_list:
+                outcomes[statuses.get(id(row), self.STATUS_DB_ERROR)] += 1
+            if direct:
+                await self._write_insert_feedback_by_outcome(group_name, outcomes)
             self._record_storage_outcomes(outcomes)
             return outcomes
 
@@ -1034,6 +1031,7 @@ class DataStorageProcessor:
         self,
         group_name: str,
         group_data_list: List[Dict[str, Any]],
+        statuses: dict,
     ) -> Dict[str, int]:
         """转换普通组记录，并按目标表与列集合执行批量插入。"""
         outcome_counts = {
@@ -1042,7 +1040,7 @@ class DataStorageProcessor:
             self.STATUS_DB_ERROR: 0,
             self.STATUS_OTHER_ERROR: 0,
         }
-        rows_by_target: Dict[tuple, List[Dict[str, Any]]] = {}
+        rows_by_target: Dict[tuple, list] = {}
         runtime_table_checks: set[str] = set()
 
         for data_item in group_data_list:
@@ -1055,11 +1053,13 @@ class DataStorageProcessor:
                     exc,
                     exc_info=True,
                 )
+                statuses[id(data_item)] = self.STATUS_DB_ERROR
                 outcome_counts[self.STATUS_DB_ERROR] += 1
                 continue
 
             if not self._is_table_ready_for_insert(table_name):
                 if table_name in runtime_table_checks:
+                    statuses[id(data_item)] = self.STATUS_DB_ERROR
                     outcome_counts[self.STATUS_DB_ERROR] += 1
                     continue
                 runtime_table_checks.add(table_name)
@@ -1067,37 +1067,31 @@ class DataStorageProcessor:
                     self._ensure_group_table, group_name, table_name=table_name
                 ):
                     self.logger.error("组 %s 的目标表运行期检查失败: %s", group_name, table_name)
+                    statuses[id(data_item)] = self.STATUS_DB_ERROR
                     outcome_counts[self.STATUS_DB_ERROR] += 1
                     continue
 
             insert_data = self._convert_to_db_format(data_item)
             if not insert_data:
+                statuses[id(data_item)] = self.STATUS_OTHER_ERROR
                 outcome_counts[self.STATUS_OTHER_ERROR] += 1
                 continue
 
             target_key = (table_name, tuple(insert_data.keys()))
-            rows_by_target.setdefault(target_key, []).append(insert_data)
+            rows_by_target.setdefault(target_key, []).append((data_item, insert_data))
 
         for (table_name, _columns), rows in rows_by_target.items():
             inserted_count = await asyncio.to_thread(
-                self.db_manager.execute_insert_many, table_name, rows
+                self.db_manager.execute_insert_many, table_name, [insert_data for _, insert_data in rows]
             )
-            if inserted_count == len(rows):
+            status = self.STATUS_SUCCESS if inserted_count == len(rows) else self.STATUS_DB_ERROR
+            statuses.update((id(row), status) for row, _ in rows)
+            if status == self.STATUS_SUCCESS:
                 outcome_counts[self.STATUS_SUCCESS] += inserted_count
                 self.logger.debug(
                     "组 %s 批量写入成功: table=%s, rows=%s",
                     group_name,
                     table_name,
-                    inserted_count,
-                )
-            elif isinstance(inserted_count, int) and inserted_count >= 0:
-                outcome_counts[self.STATUS_SUCCESS] += inserted_count
-                outcome_counts[self.STATUS_DB_ERROR] += len(rows) - inserted_count
-                self.logger.error(
-                    "组 %s 批量写入数量不完整: table=%s, expected=%s, inserted=%s",
-                    group_name,
-                    table_name,
-                    len(rows),
                     inserted_count,
                 )
             else:
@@ -1722,13 +1716,15 @@ class DataStorageProcessor:
 
     def get_runtime_metrics(self) -> Dict[str, int]:
         snapshot = dict(self.metrics)
-        outbox_counts = self.persistent_store.counts() if self.persistent_store is not None else {}
+        outbox_counts = self.persistent_store.counts() if self.persistent_store is not None else (
+            self.shutdown_result['counts'] if self.shutdown_result and self.persistent_queue_config.get('enabled') else {}
+        )
         snapshot.update(
             {
                 "queue_size": len(self.data_queue),
                 "retry_queue_size": len(self.retry_queue),
                 "dead_letter_queue_size": len(self.dead_letter_queue),
-                "inflight_size": 0,
+                "inflight_size": len(self._inflight),
                 "outbox_enabled": int(self.persistent_store is not None),
                 "outbox_pending_size": outbox_counts.get("pending", 0),
                 "outbox_processing_size": outbox_counts.get("processing", 0),

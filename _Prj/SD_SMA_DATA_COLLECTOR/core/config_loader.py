@@ -19,6 +19,7 @@ if str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
 from sd_sma_common.database_settings import database_credentials_from_env
+from sd_sma_common.runtime_paths import DEFAULT_OUTBOX
 
 
 class ConfigLoader:
@@ -239,7 +240,7 @@ class ConfigLoader:
         queue_data = config_data.get('persistent_queue', {})
         persistent_queue = PersistentQueueConfig(
             enabled=bool(queue_data.get('enabled', False)),
-            path=str(queue_data.get('path', 'runtime/queue/collector_outbox.db')),
+            path=str(queue_data.get('path') or DEFAULT_OUTBOX),
             synchronous=str(queue_data.get('synchronous', 'FULL')).upper(),
             busy_timeout_ms=int(queue_data.get('busy_timeout_ms', 5000)),
             lease_seconds=float(queue_data.get('lease_seconds', 60.0)),

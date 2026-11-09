@@ -30,6 +30,7 @@ if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
 from sd_sma_common.session_bridge import install_session_middleware
+from sd_sma_common.runtime_paths import resolve_data_root, runtime_path
 from sd_sma_common.database_control import require_database_controller, database_connection_status, injected_database, collector_pending_outboxes
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
@@ -41,15 +42,12 @@ def _resolve_config_dir(env_name: str, default: Path, *, base: Path) -> Path:
         return default.resolve()
     value = raw.replace("${COLLECTOR_ROOT}", str(COLLECTOR_ROOT))
     value = value.replace("${WEB_CONFIG_ROOT}", str(BASE_DIR))
-    path = Path(os.path.expandvars(value))
-    if not path.is_absolute():
-        path = base / path
-    return path.resolve()
+    return runtime_path(value, service_root=COLLECTOR_ROOT)
 
 
 collector_config_dir = _resolve_config_dir(
     "SD_SMA_COLLECTOR_CONFIG_DIR",
-    COLLECTOR_ROOT / "config",
+    resolve_data_root() / "config/collector",
     base=COLLECTOR_ROOT,
 )
 export_dir = collector_config_dir / "exports"
@@ -150,7 +148,7 @@ async def database_control(action: str, request: Request) -> dict:
     try:
         if action == 'pause':
             result = await host.pause_database()
-            return {**result, 'outboxes': collector_pending_outboxes(collector_config_dir, Path.cwd())}
+            return {**result, 'outboxes': collector_pending_outboxes(collector_config_dir, COLLECTOR_ROOT)}
         if action == 'resume':
             return await host.resume_database()
         if action == 'prepare':

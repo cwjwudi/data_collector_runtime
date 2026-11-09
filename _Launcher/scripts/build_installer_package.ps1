@@ -164,7 +164,7 @@ function Convert-ProjectSourcesToBytecode {
 function Reset-PackagedRuntimeState {
     param([Parameter(Mandatory = $true)][string]$RuntimeRoot)
 
-    foreach ($name in @('secrets', 'state', 'ImportBox')) {
+    foreach ($name in @('secrets', 'state', 'ImportBox', 'runtime', 'database', 'backups')) {
         Remove-DirectorySafely -Parent $RuntimeRoot -Target (Join-Path $RuntimeRoot $name)
     }
 
@@ -306,6 +306,7 @@ Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\tools\WinSW-LICENSE.tx
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\SD_SMA_Service.xml") -Destination $PackageService -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Initialize-SD_SMA.ps1") -Destination $PackageService -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Update-SD_SMA-LauncherConfig.ps1") -Destination $PackageService -Force
+Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Rebind-SD_SMA-Services.ps1") -Destination $PackageService -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Install-SD_SMA-Service.ps1") -Destination $PackageService -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Start-SD_SMA.ps1") -Destination $PackageService -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "installer\Reset-SD_SMA-LauncherPin.ps1") -Destination $PackageService -Force

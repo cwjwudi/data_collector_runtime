@@ -16,7 +16,10 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 $programRoot = Split-Path -Parent $PSScriptRoot
-$env:SD_SMA_DATA_ROOT = Join-Path $env:ProgramData "SmartData\SD SMA"
+$env:SD_SMA_DATA_ROOT = Join-Path $env:ProgramData "SmartData"
+$env:TEMP = Join-Path $env:SD_SMA_DATA_ROOT 'runtime\temp'
+$env:TMP = $env:TEMP
+$env:SD_SMA_INSTALLED = "1"
 $launcher = Join-Path $programRoot "_Launcher\SD_SMA_Launcher.exe"
 $config = Join-Path $env:SD_SMA_DATA_ROOT "config\launcher\launcher_config.json"
 Set-Location -LiteralPath (Split-Path -Parent $launcher)

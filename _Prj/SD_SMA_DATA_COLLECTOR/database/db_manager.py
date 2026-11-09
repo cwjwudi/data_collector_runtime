@@ -9,6 +9,8 @@ import time
 from typing import Optional, Dict, Any, List, Tuple
 from datetime import datetime, date
 import sqlite3
+from pathlib import Path
+import sys
 try:
     import pymysql
     MYSQL_AVAILABLE = True
@@ -19,6 +21,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import SQLAlchemyError, OperationalError
+
+COMMON_ROOT = Path(__file__).resolve().parents[2] / 'SD_SMA_COMMON'
+if str(COMMON_ROOT) not in sys.path:
+    sys.path.insert(0, str(COMMON_ROOT))
+from sd_sma_common.runtime_paths import sqlite_name
 
 
 class DatabaseManager:
@@ -32,7 +39,9 @@ class DatabaseManager:
             db_config: 数据库配置字典
             group_configs: 数据组配置字典，键为group_name，值为包含recreate_interval_days等参数的字典
         """
-        self.db_config = db_config
+        self.db_config = dict(db_config)
+        if self.db_config['type'] == 'sqlite':
+            self.db_config['name'] = sqlite_name(db_config['name'], service_root=COMMON_ROOT.parent / 'SD_SMA_DATA_COLLECTOR')
         self.group_configs = group_configs or {}
         self.engine = None
         self.SessionLocal = None
@@ -207,7 +216,10 @@ class DatabaseManager:
                     raise ImportError("MySQL 驱动未安装，请安装 pymysql")
                 connection_string = self._mysql_url(include_database=True)
             else:  # sqlite
-                connection_string = f"sqlite:///{self.db_config['name']}"
+                name = self.db_config['name']
+                if name != ':memory:':
+                    Path(name).parent.mkdir(parents=True, exist_ok=True)
+                connection_string = URL.create('sqlite', database=name)
 
             self.engine = self._create_engine(connection_string)
 

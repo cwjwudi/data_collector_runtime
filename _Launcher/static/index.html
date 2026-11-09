@@ -65,6 +65,8 @@
         <h2 data-i18n="launcher.database.title"></h2>
         <p id="databaseCurrent" role="status" aria-live="polite"></p>
         <div id="databaseTargets"></div>
+        <h3 data-i18n="launcher.database.outbox.title"></h3>
+        <ul id="databaseOutboxes" aria-live="polite"></ul>
         <p class="hint" data-i18n="launcher.database.historyHint"></p>
         <p class="hint" data-i18n="launcher.credentials.storageHint"></p>
         <form id="databaseForm">
@@ -86,6 +88,7 @@
           <div class="row">
             <button id="databaseTest" type="button" data-i18n="launcher.database.test"></button>
             <button id="databaseApply" type="submit" class="primary" data-i18n="launcher.database.apply"></button>
+            <button id="databaseArchiveApply" type="button" data-i18n="launcher.database.outbox.apply" hidden></button>
             <button id="databaseRefresh" type="button" data-i18n="launcher.database.refresh"></button>
           </div>
         </form>
@@ -136,9 +139,9 @@
   </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/common/zh.js?v=20261106_03"></script>
+  <script src="/common/zh.js?v=20261109_01"></script>
   <script src="/common/i18n.js?v=20261026_01"></script>
   <script src="/static/app.js?v=20261106_03"></script>
-  <script src="/static/database.js?v=20261106_03"></script>
+  <script src="/static/database.js?v=20261109_01"></script>
 </body>
 </html>

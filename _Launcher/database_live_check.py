@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import shutil
 import socket
+from datetime import datetime
 import subprocess
 import sys
 import threading
@@ -18,7 +19,10 @@ import pymysql
 from opcua import Server
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / '_Prj/SD_SMA_COMMON'), str(ROOT / '_Prj/SD_SMA_DB_ADMIN')]
+sys.path[:0] = [str(ROOT / '_Prj/SD_SMA_COMMON'), str(ROOT / '_Prj/SD_SMA_DB_ADMIN'),
+               str(ROOT / '_Prj/SD_SMA_DATA_COLLECTOR')]
+from database.persistent_queue import PersistentQueueStore
+from sd_sma_common.database_control import pending_outbox
 from managed_mariadb_check import isolated_database
 from managed_database_check import TemporaryDatabase
 from launcher_security import LauncherSecurityStore, DATABASE_SERVICES
@@ -38,7 +42,12 @@ def call(port, path, body=None):
         return json.load(response)
 
 
-def stop_launcher(process):
+def stop_launcher(process, data: Path, *, graceful=False):
+    if graceful:
+        (data / 'runtime/launcher.stop').touch()
+        process.wait(timeout=70)
+        assert process.returncode == 0, process.returncode
+        return
     children = psutil.Process(process.pid).children(recursive=True)
     for child in reversed(children):
         try:
@@ -126,7 +135,7 @@ def run(maria_home, mysql_home):
         def start_launcher(*, pending=False):
             log = stack.enter_context((directory / f'launcher-{time.time_ns()}.log').open('wb'))
             process = subprocess.Popen(['cmd', '/c', str(ROOT / 'start.bat'), '--config', str(config_path), '--no-browser'],
-                                       cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                       cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                        creationflags=subprocess.CREATE_NO_WINDOW)
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
@@ -144,14 +153,29 @@ def run(maria_home, mysql_home):
                 if process.poll() is not None:
                     break
                 time.sleep(0.2)
-            stop_launcher(process)
+            stop_launcher(process, data)
             raise AssertionError('Isolated launcher did not become ready; inspect its temporary log')
+        path = data / 'test-outbox.db'
+        outbox = PersistentQueueStore(path)
+        legacy_id = outbox.enqueue(dict(group_name='Data_Switch', collection_time=datetime.now(),
+                                        data={'Value': {'value': 'legacy-must-not-replay'}}))
+        outbox.close()
         launcher = start_launcher(pending=True)
         try:
             collector_port = next(row['port'] for row in config['services'] if row['name'] == 'collector_web')
-            result = call(management_port, '/api/launcher/database/apply', dict(
-                mode='external', external_credential_id='external-a', credential=credential_a))
-            assert result['ok'], result
+            requested = dict(mode='external', external_credential_id='external-a', credential=credential_a)
+            refused = call(management_port, '/api/launcher/database/apply', requested)
+            assert not refused['ok'] and refused['stage'] == 'quiesce', refused
+            details = call(management_port, '/api/launcher/database')['outboxes']
+            assert details[0]['counts']['pending'] == 1 and details[0]['target'] is None
+            result = call(management_port, '/api/launcher/database/apply', dict(requested, archive_outboxes=True))
+            assert result['ok'] and len(result['archives']) == 1, result
+            snapshot = PersistentQueueStore(Path(result['archives'][0]) / 'outbox.db', recover_on_open=False)
+            try:
+                assert snapshot.list_records()[0]['id'] == legacy_id
+            finally:
+                snapshot.close()
+            print('PASS first configuration: real HTTP refusal, archive, apply and legacy snapshot', flush=True)
             for _ in range(200):
                 state = call(collector_port, '/api/collector/status')
                 if state['phase'] == 'running' and state['task_active']:
@@ -160,7 +184,11 @@ def run(maria_home, mysql_home):
             assert state['phase'] == 'running' and state['snapshot']['opcua']['all_connected'], state
             call(collector_port, '/api/collector/startup-settings', dict(
                 auto_start_enabled=False, auto_start_config='switch.json', auto_start_delay_seconds=0))
-            call(collector_port, '/api/collector/stop', {})
+            result = call(collector_port, '/api/collector/stop', {})
+            assert result['result']['ok'] and not pending_outbox(path), result
+            with mysql_admin.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) FROM external_a.Data_Switch WHERE Value='legacy-must-not-replay'")
+                assert cursor.fetchone()[0] == 0
             for credential in (credential_b, root_credential):
                 call(management_port, '/api/launcher/credentials', credential)
             print('PASS first configuration: no database processes before apply; saved automatic collection policy starts only after verified apply', flush=True)
@@ -228,7 +256,17 @@ def run(maria_home, mysql_home):
             result = call(management_port, '/api/launcher/database/apply', dict(mode='external', external_credential_id='external-a',
                           credential={'password': changed_password}))
             assert result['ok'], result
-            stop_launcher(launcher)
+            call(collector_port, '/api/collector/start', {'filename': 'switch.json'})
+            for _ in range(100):
+                status = call(collector_port, '/api/collector/status')
+                if (status.get('snapshot') or {}).get('storage', {}).get('queue_size', 0):
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError('No partial batch before Launcher shutdown')
+            stop_launcher(launcher, data, graceful=True)
+            assert not pending_outbox(path)
+            print('PASS Launcher stop request drains real collection and exits', flush=True)
             launcher = start_launcher()
             assert call(management_port, '/api/launcher/database')['binding']['external_credential_id'] == 'external-a'
             print('PASS live external A/B switches, password change, read-only unsaved test, persisted selection after Launcher restart', flush=True)
@@ -275,7 +313,7 @@ def run(maria_home, mysql_home):
             print('PASS original histories remain on their own targets; no automatic migration or merge', flush=True)
         finally:
             if launcher.poll() is None:
-                stop_launcher(launcher)
+                stop_launcher(launcher, data)
     print('database_live_check: all live assertions passed; temporary instances stopped and removed')
 
 

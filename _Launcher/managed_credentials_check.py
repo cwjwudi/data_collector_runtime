@@ -16,7 +16,7 @@ def main():
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
         managed = ManagedDatabase(root, root, {'port': 3307, 'database': 'test_only'})
-        managed.directory.mkdir()
+        managed.directory.mkdir(parents=True)
         (managed.directory / 'my.ini').touch()
         managed.secret_file.parent.mkdir()
         stored = dict(port=3307, database='test_only', ready=True,

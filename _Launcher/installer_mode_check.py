@@ -41,7 +41,9 @@ def main():
     tasks = sections["[Tasks]"]
     assert 'Flags: exclusive' in tasks[0] and 'unchecked' not in tasks[0]
     assert 'Flags: exclusive unchecked' in tasks[1]
-    assert "RunRequiredScript('Initialize-SD_SMA.ps1', '')" in source
+    assert "RunRequiredScript('Initialize-SD_SMA.ps1', '-LegacyProgramRoot" in source
+    assert r'DefaultDirName={autopf}\SmartData' + '\nUsePreviousAppDir=UsePreviousProgramDir' in source
+    assert r'AppId={{C54F5E47-9517-4D29-9E4B-7380996A19C4}' in source
     assert "RunRequiredScript('Manage-SD_SMA-Database.ps1', '-Action Initialize')" in source
     assert "if WizardIsTaskSelected('servicemode') then" in source
     assert 'if ResultCode <> 0 then' in source and 'RaiseException(' in source
@@ -76,7 +78,7 @@ def main():
         assert result.returncode == 0, result.stdout + result.stderr
         assert (root / "Output" / "SD_SMA_Setup_0.0.0.exe").is_file()
 
-        installed = root / 'SmartData/SD SMA/config/launcher/launcher_config.json'
+        installed = root / 'SmartData/config/launcher/launcher_config.json'
         installed.parent.mkdir(parents=True)
         error_file = root / 'preflight-error.txt'
         env = {key: value for key, value in os.environ.items() if key.lower() not in ('programdata', 'psmodulepath')}
@@ -106,12 +108,12 @@ def main():
         fixture = str(payload).replace("'", "''")
         result = subprocess.run(
             ['powershell', '-NoProfile', '-Command',
-             "function Get-CimInstance { return $null }; & '" + script_path + "' -Action Preflight -ProgramRoot '" + fixture + "'"],
+             "function Get-CimInstance { return $null }; function Get-NetTCPConnection {}; & '" + script_path + "' -Action Preflight -ProgramRoot '" + fixture + "'"],
             env=env, capture_output=True, timeout=30)
         assert result.returncode == 0, result.stdout + result.stderr
 
         installed.write_text(json.dumps({'managed_database': {'enabled': True}}), encoding='utf-8')
-        secret = root / 'SmartData/SD SMA/secrets/launcher_security.json'
+        secret = root / 'SmartData/secrets/launcher_security.json'
         secret.parent.mkdir()
         damaged = '{"password":"test-only-must-not-leak",invalid-json}'
         secret.write_text(damaged, encoding='utf-8')
@@ -147,7 +149,7 @@ def main():
             fixture = str(payload).replace("'", "''")
             result = subprocess.run(
                 ['powershell', '-NoProfile', '-Command',
-                 "function Get-CimInstance { return $null }; & '" + script_path + "' -Action Preflight -ProgramRoot '" + fixture + "'"],
+                 "function Get-CimInstance { return $null }; function Get-NetTCPConnection {}; & '" + script_path + "' -Action Preflight -ProgramRoot '" + fixture + "'"],
                 env=env, capture_output=True, timeout=30)
             assert result.returncode == 0, result.stdout + result.stderr
 
@@ -224,9 +226,9 @@ $calls | ConvertTo-Json -Compress
             calls = json.loads(result.stdout)
             if kind == 'database':
                 assert calls == [
-                    f'--config {root / "service-data/SmartData/SD SMA/config/launcher/launcher_config.json"} --initialize-database',
+                    f'--config {root / "service-data/SmartData/config/launcher/launcher_config.json"} --initialize-database',
                     *([] if exists else ['install']), 'start-database',
-                    f'--config {root / "service-data/SmartData/SD SMA/config/launcher/launcher_config.json"} --check-database',
+                    f'--config {root / "service-data/SmartData/config/launcher/launcher_config.json"} --check-database',
                 ], calls
             else:
                 assert calls == [*([] if exists else ['install']), 'config SD_SMA depend= /', 'start'], calls

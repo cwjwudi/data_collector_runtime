@@ -56,11 +56,13 @@ class ManagedDatabase:
         if not 1024 <= self.port <= 65535 or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', self.database):
             raise ValueError('Invalid managed database port or name')
         self.binary = self.package_root / '_Database/bin'
-        self.directory = self.data_root / 'database'
+        self.directory = self.data_root / 'database/mariadb'
         self.secret_file = self.data_root / 'secrets/managed_database.dpapi'
 
     def initialize(self) -> None:
         self._check_files()
+        (self.data_root / 'runtime/temp').mkdir(parents=True, exist_ok=True)
+        self.directory.parent.mkdir(parents=True, exist_ok=True)
         assert_port_free(self.port)
         self._secure_secrets()
         if self.secret_file.exists():
@@ -75,7 +77,7 @@ class ManagedDatabase:
             }
             self._save(stored)
         if self.directory.exists():
-            if not (self.directory / 'my.ini').is_file():
+            if not (self.directory / 'my.ini').is_file() or not (self.directory / 'mysql').is_dir():
                 raise RuntimeError('Existing managed database is incomplete; refusing to replace it')
         else:
             if stored['ready']:
@@ -176,9 +178,9 @@ Set-Acl -LiteralPath '""" + str(self.secret_file.parent).replace("'", "''") + "'
         temporary.replace(self.secret_file)
 
     def _provision(self, stored):
-        staging = self.data_root / 'database.initializing'
+        staging = self.directory.with_name('mariadb.initializing')
         # Only this unpublished staging directory is disposable after an interrupted first install.
-        if staging.resolve().parent != self.data_root:
+        if staging.resolve().parent != self.directory.parent:
             raise RuntimeError('Initialization directory is outside the data root')
         if staging.exists():
             shutil.rmtree(staging)
@@ -204,6 +206,7 @@ Set-Acl -LiteralPath '""" + str(self.secret_file.parent).replace("'", "''") + "'
             '[mariadbd]\n'
             f'basedir="{self.binary.parent.as_posix()}"\n'
             f'datadir="{self.directory.as_posix()}"\n'
+            f'tmpdir="{(self.data_root / "runtime/temp").as_posix()}"\n'
             f'port={self.port}\nbind-address=127.0.0.1\n'
             'character-set-server=utf8mb4\ncollation-server=utf8mb4_unicode_ci\n'
             'default-storage-engine=InnoDB\n', encoding='utf-8',

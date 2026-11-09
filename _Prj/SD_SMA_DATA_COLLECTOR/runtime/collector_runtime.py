@@ -6,6 +6,7 @@
 import asyncio
 import logging
 import os
+from pathlib import Path
 import re
 import sys
 from dataclasses import asdict
@@ -17,6 +18,8 @@ from communication.communication_manager import CommunicationManager
 from communication.heartbeat_manager import HeartbeatManager
 from communication.opcua_feedback_writer import OpcUaFeedbackWriter
 from core.config_loader import ConfigLoader
+from sd_sma_common.runtime_paths import DEFAULT_OUTBOX, recovery_outbox, runtime_path
+from sd_sma_common.database_control import migrated_outbox_sources, pending_outbox
 from core.config_models import AppConfig
 from database.data_storage import DataStorageProcessor
 from database.db_manager import DatabaseManager
@@ -164,6 +167,14 @@ class DataCollectionSystem:
             self.logger.info("正在加载配置...")
             self.config = ConfigLoader.load_from_file(self.config_file)
             self.setup_logging()
+            recovery = recovery_outbox(Path(self.config_file))
+            if pending_outbox(recovery):
+                raise RuntimeError(f'上次停机留下待处理数据，请先在 Launcher 数据库管理中归档：{recovery}')
+            queue = self.config.persistent_queue
+            if queue.enabled:
+                path = runtime_path(queue.path or DEFAULT_OUTBOX, service_root=Path(__file__).resolve().parents[1])
+                if path in migrated_outbox_sources() and pending_outbox(path):
+                    raise RuntimeError(f'迁移队列含有历史积压，请先在 Launcher 数据库管理中归档：{path}')
             self.logger.info("日志目录: %s", os.path.abspath(os.path.dirname(self._get_log_file_path())))
 
             self.logger.info("正在初始化通信管理器...")
@@ -213,6 +224,7 @@ class DataCollectionSystem:
                 points_dict,
                 self._write_insert_feedback,
                 persistent_queue_config=asdict(self.config.persistent_queue),
+                recovery_path=recovery,
             )
 
             for group in self.config.groups:
@@ -329,8 +341,9 @@ class DataCollectionSystem:
             self.logger.error("启动系统时发生错误: %s", exc, exc_info=True)
             raise
 
-    async def stop(self) -> None:
+    async def stop(self) -> dict:
         self.logger.info("正在停止数据采集系统...")
+        result = dict(ok=True, remaining=0)
         self.running = False
 
         try:
@@ -357,8 +370,9 @@ class DataCollectionSystem:
 
         try:
             if self.storage_processor:
-                await self.storage_processor.stop_processing()
+                result = await self.storage_processor.stop_processing()
         except Exception as exc:  # noqa: BLE001
+            result = dict(ok=False, remaining=None, reason='failed to persist or verify remaining records')
             self.logger.error("停止数据存储处理器时发生错误: %s", exc, exc_info=True)
 
         try:
@@ -374,6 +388,7 @@ class DataCollectionSystem:
             self.logger.error("断开数据库连接时发生错误：%s", exc, exc_info=True)
 
         self.logger.info("数据采集系统已停止")
+        return result
 
     async def _wait_for_shutdown(self) -> None:
         try:
@@ -430,17 +445,9 @@ class DataCollectionSystem:
             return False
 
     def _get_log_file_path(self) -> str:
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        configured_log_dir = None
-        if self.config and getattr(self.config, "logging", None):
-            configured_log_dir = self.config.logging.output_dir
-        log_dir = configured_log_dir or os.getenv(
-            "SD_SMA_LOG_DIR",
-            os.path.join(base_dir, "logs"),
-        )
-        if not os.path.isabs(log_dir):
-            log_dir = os.path.join(base_dir, log_dir)
-        return os.path.join(log_dir, "data_collector.log")
+        configured = self.config.logging.output_dir if self.config and self.config.logging else None
+        directory = configured or os.getenv('SD_SMA_LOG_DIR') or 'logs/collector'
+        return str(runtime_path(directory, service_root=Path(__file__).resolve().parents[1]) / 'data_collector.log')
 
     def _get_log_rotation_settings(self) -> tuple[str, int, int, bool]:
         default_when = "midnight"
@@ -477,28 +484,20 @@ class DataCollectionSystem:
         return when, rotation_interval, backup_days, console_enabled
 
 
-async def run_collection_mode(config_file: str):
-    """运行采集模式"""
+async def run_collection_mode(config_file: str) -> int:
+    """运行采集模式，退出码反映停机刷新结果。"""
     system = DataCollectionSystem(config_file)
-
+    failed = False
     try:
         if await system.initialize():
             await system.start()
         else:
-            print("系统初始化失败")
-    except KeyboardInterrupt:
-        print("\n收到中断信号，正在停止系统...")
-    except asyncio.CancelledError:
-        print("\n收到取消信号，正在停止系统...")
-    except Exception as exc:  # noqa: BLE001
-        print(f"系统运行错误: {exc}")
-        import traceback
-
-        traceback.print_exc()
+            failed = True
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        print("\n收到停止信号，正在停止系统...")
+    except Exception:
+        failed = True
+        system.logger.exception("系统运行错误")
     finally:
-        try:
-            await system.stop()
-        except Exception as exc:  # noqa: BLE001
-            print(f"停止系统时发生错误: {exc}")
-
-
+        result = await system.stop()
+    return int(failed or not result['ok'])

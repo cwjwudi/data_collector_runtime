@@ -57,6 +57,7 @@ async function loadDatabaseManagement() {
       if (row.state === 'stopped' || row.state === 'failed') line.textContent += ' · ' + SdI18n.t('launcher.database.stopped');
       $('databaseTargets').append(line);
     }
+    renderDatabaseOutboxes(current.outboxes || []);
     $('databaseMode').value = binding?.mode || (current.managed_installed ? 'managed' : 'external');
     const profile = $('databaseProfile');
     profile.replaceChildren(new Option(SdI18n.t('launcher.database.newProfile'), ''));
@@ -82,19 +83,44 @@ function showDatabaseResult(result) {
     if (row.tools) lines.push(...Object.values(row.tools));
   }
   if (!result.stage) lines.push(SdI18n.t('launcher.database.grantsHint'));
+  if (result.archives?.length) lines.push(SdI18n.t('launcher.database.outbox.archived', {value: result.archives.join('\n')}));
   if (result.rollback) lines.push(SdI18n.t(result.rollback.ok ? 'launcher.database.rolledBack' : 'launcher.database.rollbackFailed'));
   $('databaseResult').textContent = lines.join('\n');
 }
 
-async function runDatabaseAction(apply) {
+function renderDatabaseOutboxes(outboxes) {
+  const list = $('databaseOutboxes');
+  list.replaceChildren();
+  $('databaseArchiveApply').hidden = !outboxes.length;
+  for (const row of outboxes.length ? outboxes : [{}]) {
+    const entry = document.createElement('li');
+    const configs = row.configs?.join(', ') || SdI18n.t('launcher.database.outbox.unknown');
+    const counts = row.counts || {};
+    const target = row.target;
+    entry.textContent = row.path ? [
+      SdI18n.t('launcher.database.outbox.file', {configs, path: row.path}),
+      row.unreadable ? SdI18n.t('launcher.database.outbox.unreadable') :
+        SdI18n.t('launcher.database.outbox.counts', counts),
+      SdI18n.t('launcher.database.outbox.target', {value: target ?
+        [target.host, target.port, target.name].filter(Boolean).join(' / ') : SdI18n.t('launcher.database.outbox.unknown')}),
+      row.last_error && SdI18n.t('launcher.database.outbox.error', {value: row.last_error}),
+    ].filter(Boolean).join(' · ') : SdI18n.t('launcher.database.outbox.empty');
+    list.append(entry);
+  }
+}
+
+async function runDatabaseAction(apply, archive = false) {
   if (!$('databaseForm').reportValidity() || !await ensureAdmin()) return;
   const payload = databasePayload();
+  if (archive) payload.archive_outboxes = true;
   if (apply) {
     const old = JSON.stringify(state.database?.targets || {});
     const target = payload.mode === 'managed' ? SdI18n.t('launcher.database.managed') : `${payload.credential.host}:${payload.credential.port}/${payload.credential.database}`;
-    if (!await confirmAction(SdI18n.t('launcher.database.apply'), SdI18n.t('launcher.database.confirm', {old, target}))) return;
+    const confirmKey = archive ? 'launcher.database.outbox.confirm' : 'launcher.database.confirm';
+    const titleKey = archive ? 'launcher.database.outbox.apply' : 'launcher.database.apply';
+    if (!await confirmAction(SdI18n.t(titleKey), SdI18n.t(confirmKey, {old, target}))) return;
   }
-  const buttons = ['databaseTest', 'databaseApply', 'databaseRefresh'].map($);
+  const buttons = ['databaseTest', 'databaseApply', 'databaseArchiveApply', 'databaseRefresh'].map($);
   buttons.forEach(button => {button.disabled = true;});
   try {
     const result = await api(`/api/launcher/database/${apply ? 'apply' : 'test'}`, {method: 'POST', body: JSON.stringify(payload)});
@@ -113,6 +139,7 @@ async function runDatabaseAction(apply) {
 
 $('databaseMode').onchange = databaseModeChanged;
 $('databaseProfile').onchange = databaseProfileChanged;
+$('databaseArchiveApply').onclick = () => runDatabaseAction(true, true);
 $('databaseTest').onclick = () => runDatabaseAction(false);
 $('databaseRefresh').onclick = loadDatabaseManagement;
 $('databaseForm').addEventListener('submit', event => {event.preventDefault(); runDatabaseAction(true);});
