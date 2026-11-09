@@ -3,20 +3,23 @@
   <name>SD SMA Runtime</name>
   <description>SD SMA data collection and management runtime</description>
   <executable>%BASE%\..\_Launcher\SD_SMA_Launcher.exe</executable>
-  <arguments>--config "%PROGRAMDATA%\SmartData\SD SMA\config\launcher\launcher_config.json" --no-browser</arguments>
+  <arguments>--config "%PROGRAMDATA%\SmartData\config\launcher\launcher_config.json" --no-browser</arguments>
   <workingdirectory>%BASE%\..\_Launcher</workingdirectory>
-  <env name="SD_SMA_DATA_ROOT" value="%PROGRAMDATA%\SmartData\SD SMA" />
+  <env name="SD_SMA_DATA_ROOT" value="%PROGRAMDATA%\SmartData" />
+  <env name="TEMP" value="%PROGRAMDATA%\SmartData\runtime\temp" />
+  <env name="TMP" value="%PROGRAMDATA%\SmartData\runtime\temp" />
+  <env name="SD_SMA_INSTALLED" value="1" />
   <serviceaccount>
     <username>LocalSystem</username>
   </serviceaccount>
   <startmode>Automatic</startmode>
   <delayedAutoStart>true</delayedAutoStart>
-  <stoptimeout>30sec</stoptimeout>
+  <stoptimeout>225sec</stoptimeout>
   <onfailure action="restart" delay="30 sec" />
   <onfailure action="restart" delay="60 sec" />
   <onfailure action="restart" delay="120 sec" />
   <resetfailure>1 hour</resetfailure>
-  <logpath>%PROGRAMDATA%\SmartData\SD SMA\logs\service</logpath>
+  <logpath>%PROGRAMDATA%\SmartData\logs\service</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>10485760</sizeThreshold>
     <keepFiles>5</keepFiles>

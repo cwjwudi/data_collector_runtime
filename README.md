@@ -9,14 +9,19 @@
 
 另包含共享包 `SD_SMA_COMMON` 和 DB Admin 的完整数据库客户端工具源目录。
 
-## 当前版本：v1.0.2（2026-10-29）
+## v1.1.0（2026-11-09）
 
-- 修复中文 SQL 写回错误。
-- 修复 DB Admin 界面密码传输问题并优化页面布局。
-- 优化时间输入与 API 限流验证。
+- 内置 MariaDB 与外部 MySQL/MariaDB 统一配置、测试和切换。
+- 标准版覆盖升级允许安装；首页要求重新配置数据库，配置完成前不启动依赖数据库的服务。
+- 升级不验证或迁移旧数据库凭据，其他业务配置和历史数据保留。可重新连接原外部库；选择内置库不会搬迁历史。
+- 已配置新版覆盖安装保留数据库选择和凭据；卸载默认保留 ProgramData 数据。
 - 安装时可选择注册为 Windows 服务或手动启动。
+- 修复 Report Copy 选择文件夹时未遵守“包含子目录”选项，以及复制失败遗留临时文件的问题。
+- 修复查询条件 API 保存到已停用 View 层后丢失的问题；该接口现在必须指定 group，按分组保存并在重启后保留。
+- 首次应用数据库后恢复已保存的自动采集策略；正常停止采集保留存储状态与待写任务检查。
+- Windows 安装将程序文件和运行数据分开。升级旧安装路径时迁移原有数据和配置。
 
-安装包：`SD_SMA_Setup_1.0.2.exe`，构建后位于 `_Build/SD_SMA_Installer_Package/`。
+Windows 安装包 `SD_SMA_Setup_1.1.0.exe` 随包提供 MariaDB，构建后位于 `_Build/SD_SMA_Installer_Package/`。逐项实测结果及未覆盖项见 `_Prj/SD_SMA_DB_ADMIN/docs/main_release_acceptance_plan.md`。
 
 ## 运行
 

@@ -26,10 +26,10 @@ def main():
     args = parser.parse_args()
 
     try:
-        asyncio.run(run_collection_mode(args.config))
+        return asyncio.run(run_collection_mode(args.config))
     except KeyboardInterrupt:
         print("\n收到中断信号，已退出。")
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

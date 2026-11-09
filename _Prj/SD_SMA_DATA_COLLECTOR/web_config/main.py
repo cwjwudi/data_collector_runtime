@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -30,6 +30,8 @@ if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
 from sd_sma_common.session_bridge import install_session_middleware
+from sd_sma_common.runtime_paths import resolve_data_root, runtime_path
+from sd_sma_common.database_control import require_database_controller, database_connection_status, injected_database, collector_pending_outboxes
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
 
@@ -40,15 +42,12 @@ def _resolve_config_dir(env_name: str, default: Path, *, base: Path) -> Path:
         return default.resolve()
     value = raw.replace("${COLLECTOR_ROOT}", str(COLLECTOR_ROOT))
     value = value.replace("${WEB_CONFIG_ROOT}", str(BASE_DIR))
-    path = Path(os.path.expandvars(value))
-    if not path.is_absolute():
-        path = base / path
-    return path.resolve()
+    return runtime_path(value, service_root=COLLECTOR_ROOT)
 
 
 collector_config_dir = _resolve_config_dir(
     "SD_SMA_COLLECTOR_CONFIG_DIR",
-    COLLECTOR_ROOT / "config",
+    resolve_data_root() / "config/collector",
     base=COLLECTOR_ROOT,
 )
 export_dir = collector_config_dir / "exports"
@@ -60,6 +59,9 @@ opcua_browser = OpcUaBrowserService()
 
 
 async def _auto_start_collector() -> None:
+    hold = os.getenv('SD_SMA_DATABASE_SWITCH_HOLD')
+    if hold == '1':
+        return
     host = get_collector_host()
     try:
         settings = cfg.load_runtime_settings()
@@ -72,7 +74,8 @@ async def _auto_start_collector() -> None:
         delay = int(settings.get("auto_start_delay_seconds", 3) or 0)
         if delay > 0:
             await asyncio.sleep(delay)
-        await host.start(filename, collector_config_dir)
+        # First configuration honors startup policy, but collection waits for database verification/release.
+        await host.start(filename, collector_config_dir, internal=hold == 'initial')
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -100,6 +103,14 @@ app.mount("/common", StaticFiles(directory=str(COMMON_ROOT / "sd_sma_common" / "
 install_session_middleware(app, exempt=AUTH_EXEMPT_PATHS)
 
 
+@app.middleware('http')
+async def database_switch_guard(request: Request, call_next):
+    if get_collector_host()._database_hold and request.method not in ('GET', 'HEAD', 'OPTIONS') and not request.url.path.startswith('/api/internal/database'):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({'detail': 'Database switch in progress'}, status_code=409)
+    return await call_next(request)
+
+
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(BASE_DIR / "static" / "home.html")
@@ -118,6 +129,34 @@ def config_page() -> FileResponse:
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     return {"status": "ok"}
+
+
+@app.get('/api/internal/database')
+def database_runtime(request: Request) -> dict:
+    require_database_controller(request)
+    host = get_collector_host()
+    result = host.database_state()
+    config = host._system.db_manager.db_config if host._system and host._system.db_manager else injected_database()
+    result.update(database_connection_status(config))
+    return result
+
+
+@app.post('/api/internal/database/{action}')
+async def database_control(action: str, request: Request) -> dict:
+    require_database_controller(request)
+    host = get_collector_host()
+    try:
+        if action == 'pause':
+            result = await host.pause_database()
+            return {**result, 'outboxes': collector_pending_outboxes(collector_config_dir, COLLECTOR_ROOT)}
+        if action == 'resume':
+            return await host.resume_database()
+        if action == 'prepare':
+            body = await request.json()
+            return await host.start(str(body['filename']), collector_config_dir, internal=True)
+    except (RuntimeError, ValueError, OSError, asyncio.TimeoutError) as exc:
+        raise HTTPException(409, '采集暂停/排空失败，旧任务已保留') from exc
+    raise HTTPException(400, 'Unknown database action')
 
 
 @app.get("/api/config/template")

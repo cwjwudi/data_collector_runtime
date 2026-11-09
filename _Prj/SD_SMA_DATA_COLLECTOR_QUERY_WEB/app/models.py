@@ -105,6 +105,7 @@ class QueryConditionConfig(BaseModel):
 
 class QueryConditionsUpdateRequest(BaseModel):
     view_name: str
+    group: str = Field(..., min_length=1)
     conditions: list[QueryConditionConfig] = Field(default_factory=list)
 
 

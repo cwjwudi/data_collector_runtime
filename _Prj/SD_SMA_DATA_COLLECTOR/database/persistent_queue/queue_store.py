@@ -39,7 +39,7 @@ class PersistentQueueStore:
 
     def __init__(self, path: str, *, synchronous: str = "FULL", busy_timeout_ms: int = 5000,
                  max_queue_rows: int = 1_000_000, completed_retention_days: int = 1,
-                 recover_on_open: bool = True) -> None:
+                 recover_on_open: bool = True, target: Optional[dict] = None) -> None:
         self.path = str(Path(path).expanduser().resolve())
         self.max_queue_rows = max(1, int(max_queue_rows))
         self.completed_retention_days = max(0, int(completed_retention_days))
@@ -58,7 +58,24 @@ class PersistentQueueStore:
             self._connection.execute(f"PRAGMA busy_timeout={max(0, int(busy_timeout_ms))}")
             self._connection.execute("PRAGMA foreign_keys=ON")
         self._migrate()
+        if target:
+            self._bind_target(target)
         self.recovered_on_open = self.recover_processing() if recover_on_open else 0
+
+    def _bind_target(self, target: dict) -> None:
+        with self._connection:
+            self._connection.execute('CREATE TABLE IF NOT EXISTS outbox_target (value TEXT NOT NULL)')
+        saved = self._connection.execute('SELECT value FROM outbox_target').fetchone()
+        if saved and json.loads(saved[0]) == target:
+            return
+        counts = self.counts()
+        if saved and any(counts[state] for state in ('pending', 'processing', 'retry', 'dead_letter')):
+            self.close()
+            raise RuntimeError('Queue belongs to a different database. Archive it before changing targets.')
+        with self._connection:
+            self._connection.execute('DELETE FROM outbox_target')
+            if not any(counts.values()):
+                self._connection.execute('INSERT INTO outbox_target VALUES (?)', (json.dumps(target),))
 
     def _migrate(self) -> None:
         with self._lock, self._connection:
@@ -102,12 +119,29 @@ class PersistentQueueStore:
             )
         return record_id
 
-    def load_ready(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    def save_shutdown_rows(self, rows_by_status: dict, reason: str) -> None:
+        now = self._now()
+        records = [
+            (uuid.uuid4().hex, str(row.get("group_name", "")), json.dumps(row, ensure_ascii=False, default=_json_default),
+             status, reason, now, now)
+            for status, rows in rows_by_status.items() for row in rows
+        ]
+        with self._lock, self._connection:
+            self._connection.executemany(
+                "INSERT INTO outbox_records (id, group_name, payload_json, status, last_error, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)", records
+            )
+
+    def load_ready(self, limit: Optional[int] = None, *, include_delayed: bool = False) -> List[Dict[str, Any]]:
         now = self._now()
         sql = ("SELECT id, payload_json FROM outbox_records WHERE status='pending' OR "
                "(status='retry' AND (next_attempt_at IS NULL OR next_attempt_at<=?)) "
                "ORDER BY created_at, rowid")
         params: List[Any] = [now]
+        if include_delayed:
+            sql = ("SELECT id, payload_json FROM outbox_records WHERE status IN ('pending', 'retry') "
+                   "ORDER BY created_at, rowid")
+            params = []
         if limit is not None:
             sql += " LIMIT ?"
             params.append(max(0, int(limit)))
@@ -214,6 +248,10 @@ class PersistentQueueStore:
         ids = list(dict.fromkeys(record_ids or []))
         where = "status='dead_letter'"
         params: List[Any] = [now]
+        if include_delayed:
+            sql = ("SELECT id, payload_json FROM outbox_records WHERE status IN ('pending', 'retry') "
+                   "ORDER BY created_at, rowid")
+            params = []
         if ids:
             placeholders = ",".join("?" for _ in ids)
             where += f" AND id IN ({placeholders})"
