@@ -12,39 +12,18 @@ COMMON_ROOT = Path(__file__).resolve().parents[2] / "SD_SMA_COMMON"
 if str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
+from sd_sma_common.opcua_manager import (
+    DEFAULT_OPCUA_HOST as _OPCUA_DEFAULT_HOST,
+    DEFAULT_OPCUA_PORT as _OPCUA_DEFAULT_PORT,
+    default_config_store as _default_opcua_config_store,
+    normalize_opcua_endpoint_url,
+)
 from sd_sma_common.password_store import (
     migrate_password_mapping,
     password_is_configured,
     prepare_password_mapping,
     resolve_password,
 )
-
-_OPCUA_DEFAULT_HOST = "127.0.0.1"
-_OPCUA_DEFAULT_PORT = 4840
-
-
-def normalize_opcua_endpoint_url(endpoint_url: str) -> str:
-    """Normalize UI/profile endpoint strings to opc.tcp://host:port/."""
-    raw = str(endpoint_url or "").strip()
-    if not raw:
-        return ""
-
-    text = re.sub(r"^opc\s+tcp:", "opc.tcp:", raw, flags=re.IGNORECASE)
-    if not text.lower().startswith("opc.tcp://"):
-        host_port = re.match(r"^([^/:]+):(\d+)(?:/.*)?$", text)
-        if host_port:
-            text = f"opc.tcp://{host_port.group(1)}:{host_port.group(2)}/"
-        elif re.match(r"^[A-Za-z0-9_.-]+$", text):
-            text = f"opc.tcp://{text}:{_OPCUA_DEFAULT_PORT}/"
-        else:
-            return ""
-    elif not text.endswith("/"):
-        text = f"{text}/"
-
-    match = re.match(r"^opc\.tcp://([^/:]+):(\d+)/", text, flags=re.IGNORECASE)
-    if not match or not match.group(1) or int(match.group(2)) <= 0:
-        return ""
-    return text
 
 
 class UnifiedConfigStore:
@@ -187,6 +166,9 @@ class UnifiedConfigStore:
             "poll_interval_ms": cls._clamp_poll_interval_ms(data.get("poll_interval_ms", 500)),
             "nodes": cls._normalize_opcua_nodes(data.get("nodes")),
         }
+        endpoint_ref = str(data.get("endpoint_ref", "") or "").strip()
+        if endpoint_ref:
+            normalized["endpoint_ref"] = endpoint_ref
         if "password" in data:
             normalized["password"] = str(data.get("password") or "")
         return normalized
@@ -622,6 +604,17 @@ class UnifiedConfigStore:
             label="OPC UA",
         )
         runtime.pop("password_enc", None)
+        endpoint_ref = str(runtime.get("endpoint_ref") or "").strip() or None
+        if endpoint_ref or not runtime.get("endpoint_url"):
+            resolved = _default_opcua_config_store().resolve_endpoint(
+                endpoint_ref,
+                fallback_url=str(runtime.get("endpoint_url") or ""),
+                fallback_username=str(runtime.get("username") or ""),
+                fallback_password=str(runtime.get("password") or ""),
+            )
+            runtime["endpoint_url"] = resolved.endpoint_url
+            runtime["username"] = resolved.username
+            runtime["password"] = resolved.password
         return runtime
 
     def get_public_opcua_settings(self) -> dict[str, Any]:

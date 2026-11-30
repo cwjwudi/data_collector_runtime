@@ -1,79 +1,41 @@
-"""Lightweight asyncua client with connection reuse for OPC UA writeback."""
+"""Lightweight asyncua client delegating connection management to sd_sma_common.opcua_manager."""
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import logging
-import time
-from dataclasses import dataclass, field
+import sys
+from pathlib import Path
 from typing import Any
 
 from asyncua import Client, ua
 from asyncua.ua.uaerrors import UaStatusCodeError
 
-from .config_manager import normalize_opcua_endpoint_url
+COMMON_ROOT = Path(__file__).resolve().parents[2] / "SD_SMA_COMMON"
+if str(COMMON_ROOT) not in sys.path:
+    sys.path.insert(0, str(COMMON_ROOT))
+
+from sd_sma_common.opcua_manager import (
+    DEFAULT_CONNECT_TIMEOUT_S,
+    DEFAULT_POOL_IDLE_S,
+    default_connection_manager,
+    normalize_opcua_endpoint_url,
+    password_fingerprint as _password_fingerprint,
+)
 
 logger = logging.getLogger(__name__)
 
-POOL_IDLE_SEC = 90.0
-CONNECT_TIMEOUT_SEC = 5
+POOL_IDLE_SEC = DEFAULT_POOL_IDLE_S
+CONNECT_TIMEOUT_SEC = DEFAULT_CONNECT_TIMEOUT_S
 
-
-@dataclass
-class _PoolEntry:
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    client: Client | None = None
-    event_loop: asyncio.AbstractEventLoop | None = None
-    last_used: float = 0.0
-    endpoint_url: str = ""
-    username: str = ""
-    password_fp: str = ""
-
-
-_pool: _PoolEntry | None = None
 _heartbeat_type_cache: dict[tuple[str, str, str, str], ua.VariantType | None] = {}
 
 
-def _password_fingerprint(password: str) -> str:
-    if not password:
-        return ""
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
-
-
-async def _safe_disconnect(client: Client | None) -> None:
-    if not client:
-        return
-    try:
-        await client.disconnect()
-    except Exception:
-        logger.debug("OPC UA disconnect ignored", exc_info=True)
-
-
-async def _invalidate_client(entry: _PoolEntry) -> None:
-    client = entry.client
-    entry.client = None
-    entry.event_loop = None
+async def _invalidate_pool(
+    endpoint_url: str | None = None,
+    username: str = "",
+    password: str = "",
+) -> None:
     _heartbeat_type_cache.clear()
-    await _safe_disconnect(client)
-
-
-async def _prune_if_idle(entry: _PoolEntry) -> None:
-    if entry.client and (time.monotonic() - entry.last_used > POOL_IDLE_SEC):
-        await _invalidate_client(entry)
-
-
-def _config_mismatch(
-    entry: _PoolEntry,
-    endpoint_url: str,
-    username: str,
-    password: str,
-) -> bool:
-    fp = _password_fingerprint(password)
-    return (
-        entry.endpoint_url != endpoint_url
-        or entry.username != username
-        or entry.password_fp != fp
-    )
+    await default_connection_manager.invalidate(endpoint_url, username, password)
 
 
 async def _ensure_connected(
@@ -81,44 +43,12 @@ async def _ensure_connected(
     username: str = "",
     password: str = "",
 ) -> Client | None:
-    global _pool
-
-    endpoint_url = normalize_opcua_endpoint_url(endpoint_url)
-    if not endpoint_url:
-        logger.warning("OPC UA endpoint_url is empty or invalid")
-        return None
-
-    if _pool is None:
-        _pool = _PoolEntry()
-
-    entry = _pool
-    async with entry.lock:
-        current_loop = asyncio.get_running_loop()
-        if entry.client is not None and entry.event_loop is not current_loop:
-            await _invalidate_client(entry)
-        if _config_mismatch(entry, endpoint_url, username, password):
-            await _invalidate_client(entry)
-        entry.endpoint_url = endpoint_url
-        entry.username = username
-        entry.password_fp = _password_fingerprint(password)
-
-        await _prune_if_idle(entry)
-
-        if entry.client is None:
-            client = Client(url=endpoint_url, timeout=CONNECT_TIMEOUT_SEC)
-            if username:
-                client.set_user(username)
-                client.set_password(password or "")
-            try:
-                await client.connect()
-            except Exception as exc:
-                await _invalidate_client(entry)
-                raise exc
-            entry.client = client
-            entry.event_loop = current_loop
-
-        entry.last_used = time.monotonic()
-        return entry.client
+    return await default_connection_manager.acquire(
+        endpoint_url,
+        username=username,
+        password=password,
+        timeout_s=CONNECT_TIMEOUT_SEC,
+    )
 
 
 async def _read_variant_type(node: Any) -> ua.VariantType | None:
@@ -221,9 +151,7 @@ async def write_scalar(
         return await _write_value_attribute(node, value)
     except Exception as exc:
         logger.warning("OPC UA write_scalar failed node_id=%s: %s", node_id, exc)
-        if _pool is not None:
-            async with _pool.lock:
-                await _invalidate_client(_pool)
+        await _invalidate_pool(endpoint_url, username, password)
         return False
 
 
@@ -264,9 +192,7 @@ async def write_heartbeat(
         return False
     except Exception as exc:
         logger.warning("OPC UA write_heartbeat failed node_id=%s: %s", node_id, exc)
-        if _pool is not None:
-            async with _pool.lock:
-                await _invalidate_client(_pool)
+        await _invalidate_pool(endpoint_url, username, password)
         return False
 
 
@@ -407,9 +333,7 @@ async def write_array(
         return await _write_array_elementwise(node, values, string_max_len=string_max_len)
     except Exception as exc:
         logger.warning("OPC UA write_array failed node_id=%s: %s", node_id, exc)
-        if _pool is not None:
-            async with _pool.lock:
-                await _invalidate_client(_pool)
+        await _invalidate_pool(endpoint_url, username, password)
         return False
 
 
@@ -419,53 +343,12 @@ async def check_connection(
     password: str = "",
 ) -> dict[str, Any]:
     """Connect to OPC UA server, read basic server info, then disconnect (no pool reuse)."""
-    endpoint = normalize_opcua_endpoint_url(endpoint_url)
-    if not endpoint:
-        return {"ok": False, "message": "Endpoint URL 无效或为空，请在配置页填写 IP 与端口后保存"}
-
-    client = Client(url=endpoint, timeout=CONNECT_TIMEOUT_SEC)
-    if username:
-        client.set_user(username)
-        client.set_password(password or "")
-
-    try:
-        await client.connect()
-        namespaces = await client.get_namespace_array()
-        product_name = ""
-        server_state = ""
-        try:
-            product_name = str(
-                await client.get_node(ua.ObjectIds.Server_ServerStatus_BuildInfo_ProductName).read_value()
-                or ""
-            )
-        except Exception:
-            logger.debug("OPC UA test read product name failed", exc_info=True)
-        try:
-            server_state = str(
-                await client.get_node(ua.ObjectIds.Server_ServerStatus_State).read_value()
-            )
-        except Exception:
-            logger.debug("OPC UA test read server state failed", exc_info=True)
-
-        return {
-            "ok": True,
-            "status": "ok",
-            "message": "OPC UA 连接成功",
-            "endpoint_url": endpoint,
-            "product_name": product_name,
-            "server_state": server_state,
-            "namespace_count": len(namespaces) if namespaces else 0,
-        }
-    except Exception as exc:
-        logger.warning("OPC UA test connection failed endpoint=%s: %s", endpoint, exc)
-        return {
-            "ok": False,
-            "status": "error",
-            "message": f"OPC UA 连接失败: {exc}",
-            "endpoint_url": endpoint,
-        }
-    finally:
-        await _safe_disconnect(client)
+    return await default_connection_manager.check_connection(
+        endpoint_url,
+        username=username,
+        password=password,
+        timeout_s=CONNECT_TIMEOUT_SEC,
+    )
 
 
 async def browse_children(
@@ -475,38 +358,13 @@ async def browse_children(
     password: str = "",
 ) -> list[dict[str, Any]]:
     """Browse one level. Connects and disconnects each call; the config page only expands on demand."""
-    endpoint = normalize_opcua_endpoint_url(endpoint_url)
-    if not endpoint:
-        raise ValueError("Endpoint URL 无效或为空，请先填写 IP 与端口")
-    client = Client(url=endpoint, timeout=CONNECT_TIMEOUT_SEC)
-    if username:
-        client.set_user(username)
-        client.set_password(password or "")
-    try:
-        await client.connect()
-        node = client.get_root_node() if not str(node_id or "").strip() else client.get_node(str(node_id).strip())
-        children = await node.get_children()
-        rows: list[dict[str, Any]] = []
-        for child in children:
-            try:
-                display_name = (await child.read_display_name()).Text
-            except Exception:
-                display_name = str(child)
-            try:
-                node_class = (await child.read_node_class()).name
-            except Exception:
-                node_class = "Unknown"
-            rows.append(
-                {
-                    "node_id": child.nodeid.to_string(),
-                    "display_name": display_name or child.nodeid.to_string(),
-                    "node_class": node_class,
-                    "has_children": node_class not in {"Variable", "VariableType"},
-                }
-            )
-        return rows
-    finally:
-        await _safe_disconnect(client)
+    return await default_connection_manager.browse_children(
+        endpoint_url,
+        node_id=node_id,
+        username=username,
+        password=password,
+        timeout_s=CONNECT_TIMEOUT_SEC,
+    )
 
 
 async def read_scalar(
@@ -524,9 +382,7 @@ async def read_scalar(
         node = client.get_node(node_id)
         return await node.read_value()
     except Exception:
-        if _pool is not None:
-            async with _pool.lock:
-                await _invalidate_client(_pool)
+        await _invalidate_pool(endpoint_url, username, password)
         raise
 
 
@@ -551,29 +407,22 @@ async def read_scalars(
             )
         return values
     except Exception:
-        if _pool is not None:
-            async with _pool.lock:
-                await _invalidate_client(_pool)
+        await _invalidate_pool(endpoint_url, username, password)
         raise
 
 
 def is_connected() -> bool:
-    """Return True when the pooled OPC UA client is present."""
-    return _pool is not None and _pool.client is not None
+    """Return True when any pooled OPC UA client is present."""
+    return default_connection_manager.is_connected()
 
 
 async def close_pool() -> None:
-    """Disconnect pooled client and release the OPC UA session."""
-    global _pool
-    if _pool is None:
-        return
-    async with _pool.lock:
-        await _invalidate_client(_pool)
-    _pool = None
+    """Disconnect pooled clients and release OPC UA sessions."""
+    _heartbeat_type_cache.clear()
+    await default_connection_manager.close_all()
 
 
 def reset_pool_for_tests() -> None:
     """Clear connection pool without disconnect (legacy test helper)."""
-    global _pool
-    _pool = None
+    default_connection_manager.reset_for_tests()
     _heartbeat_type_cache.clear()

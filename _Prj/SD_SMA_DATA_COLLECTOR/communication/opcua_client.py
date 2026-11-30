@@ -6,17 +6,25 @@ import asyncio
 import inspect
 import logging
 import os
+import sys
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from asyncua import Client, ua
 from asyncua.ua import uaerrors
 
 from core.config_models import DataPoint
+
+COMMON_ROOT = Path(__file__).resolve().parents[2] / "SD_SMA_COMMON"
+if str(COMMON_ROOT) not in sys.path:
+    sys.path.insert(0, str(COMMON_ROOT))
+
+from sd_sma_common.opcua_manager import create_asyncua_client
 
 
 DataChangeCallback = Callable[[Any], Optional[Awaitable[None]]]
@@ -71,8 +79,13 @@ class OpcUaClient:
         max_retries: int = 1000,
         retry_delay: float = 5.0,
         health_check_interval: int = 30,
+        *,
+        username: str = "",
+        password: str = "",
     ):
         self.server_url = server_url
+        self.username = username
+        self.password = password
         self.max_retries = max_retries  # 兼容旧参数；状态机不会达到上限后停止。
         self.retry_delay = max(0.1, float(retry_delay))
         self.health_check_interval = max(0.0, float(health_check_interval))
@@ -124,15 +137,13 @@ class OpcUaClient:
 
     def _create_client(self) -> Client:
         # 应用层状态机负责重连和重建订阅，避免库内自动重连与应用重连竞争。
-        return Client(
-            url=self.server_url,
-            timeout=self.operation_timeout,
-            watchdog_intervall=max(0.2, min(1.0, self.operation_timeout / 2)),
-            **(
-                {"auto_reconnect": False}
-                if "auto_reconnect" in inspect.signature(Client).parameters
-                else {}
-            ),
+        return create_asyncua_client(
+            self.server_url,
+            username=self.username,
+            password=self.password,
+            timeout_s=self.operation_timeout,
+            watchdog_interval=max(0.2, min(1.0, self.operation_timeout / 2)),
+            auto_reconnect=False,
         )
 
     async def connect(self) -> bool:

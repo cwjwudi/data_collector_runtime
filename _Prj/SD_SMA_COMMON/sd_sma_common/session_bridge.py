@@ -21,6 +21,12 @@ from typing import Any, Protocol
 from starlette.requests import Request
 from starlette.responses import Response
 
+from sd_sma_common.opcua_manager import (
+    create_asyncua_client,
+    default_config_store,
+    safe_disconnect,
+)
+
 COOKIE_NAME = "sdsma_session"
 CODE_PARAM = "sdsma_code"
 MACHINE_TOKEN_ENV = "SD_SMA_WEB_TOKEN"
@@ -246,6 +252,9 @@ class LivePlc:
         username: str,
         password: str,
         credentials: list[tuple[str, str]] | None = None,
+        *,
+        namespace: int | None = None,
+        timeout_s: float = 5.0,
     ) -> None:
         self.endpoint = endpoint
         self.username = username
@@ -253,15 +262,26 @@ class LivePlc:
         self._credentials = credentials or [(username, password)]
         self._client: Any = None
         self._lock = asyncio.Lock()
-        self._ns = int(os.getenv("SD_SMA_OPCUA_NS", "6"))
+        self._ns = int(os.getenv("SD_SMA_OPCUA_NS", "6")) if namespace is None else int(namespace)
+        self._timeout_s = max(0.1, float(timeout_s))
         self._method_parent: Any = None
         self._method_nodeid: Any = None
 
     @classmethod
     def from_env(cls) -> LivePlc:
-        user = os.getenv("SD_SMA_RUNTIME_USER") or DEFAULT_USER
-        password = os.getenv("SD_SMA_RUNTIME_PASSWORD") or DEFAULT_PASSWORD
-        chain = [(user, password), ("br", "123"), ("", "")]
+        resolved = default_config_store().resolve_endpoint(
+            fallback_url=DEFAULT_ENDPOINT,
+            fallback_namespace=6,
+            fallback_timeout_s=5.0,
+        )
+        chain: list[tuple[str, str]] = []
+        env_user = (os.getenv("SD_SMA_RUNTIME_USER") or "").strip()
+        env_password = os.getenv("SD_SMA_RUNTIME_PASSWORD")
+        if env_user:
+            chain.append((env_user, env_password if env_password is not None else DEFAULT_PASSWORD))
+        if resolved.username:
+            chain.append((resolved.username, resolved.password))
+        chain.extend([(DEFAULT_USER, DEFAULT_PASSWORD), ("br", "123"), ("", "")])
         seen: set[tuple[str, str]] = set()
         unique: list[tuple[str, str]] = []
         for item in chain:
@@ -270,10 +290,12 @@ class LivePlc:
             seen.add(item)
             unique.append(item)
         return cls(
-            os.getenv("SD_SMA_OPCUA_URL") or DEFAULT_ENDPOINT,
+            resolved.endpoint_url or DEFAULT_ENDPOINT,
             unique[0][0],
             unique[0][1],
             credentials=unique,
+            namespace=resolved.namespace,
+            timeout_s=resolved.timeout_s,
         )
 
     async def close(self) -> None:
@@ -285,11 +307,7 @@ class LivePlc:
         self._client = None
         self._method_parent = None
         self._method_nodeid = None
-        if client is not None:
-            try:
-                await client.disconnect()
-            except Exception:
-                logger.debug("OPC UA disconnect ignored", exc_info=True)
+        await safe_disconnect(client)
 
     async def _connected(self) -> Any:
         if self._client is not None:
@@ -312,14 +330,14 @@ class LivePlc:
         ) from last_error
 
     async def _connect_as(self, username: str, password: str) -> Any:
-        from asyncua import Client
-
         self.username = username
         self.password = password
-        client = Client(url=self.endpoint, timeout=5)
-        if username:
-            client.set_user(username)
-            client.set_password(password)
+        client = create_asyncua_client(
+            self.endpoint,
+            username=username,
+            password=password,
+            timeout_s=self._timeout_s,
+        )
         await client.connect()
         self._client = client
         await self._bind_method(client)

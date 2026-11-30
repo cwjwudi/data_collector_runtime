@@ -18,6 +18,7 @@ COMMON_ROOT = Path(__file__).resolve().parents[2] / "SD_SMA_COMMON"
 if str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
+from sd_sma_common.opcua_manager import default_config_store, normalize_opcua_endpoint_url
 from sd_sma_common.password_store import migrate_password_mapping, resolve_password
 
 
@@ -181,12 +182,41 @@ class ConfigLoader:
         # 解析通信配置
         communications = []
         communications_data = config_data.get('communications', [])
+        opcua_store = default_config_store()
         for comm_data in communications_data:
+            endpoint_ref = str(comm_data.get('endpoint_ref') or '').strip() or None
+            raw_host = str(comm_data.get('host') or '').strip()
+            raw_port = int(comm_data.get('port', 4840) or 4840)
+            raw_url = normalize_opcua_endpoint_url(str(comm_data.get('endpoint_url') or ''))
+            username = str(comm_data.get('username') or '')
+            password = (
+                resolve_password(config_dir, comm_data, 'SD_SMA_OPCUA_PASSWORD')
+                if config_dir is not None and ('password' in comm_data or os.environ.get('SD_SMA_OPCUA_PASSWORD') is not None)
+                else str(comm_data.get('password') or '')
+            )
+            fallback_url = raw_url or (f"opc.tcp://{raw_host}:{raw_port}" if raw_host else "")
+            if endpoint_ref or not fallback_url:
+                resolved = opcua_store.resolve_endpoint(
+                    endpoint_ref,
+                    fallback_url=fallback_url or f"opc.tcp://127.0.0.1:{raw_port}",
+                    fallback_username=username,
+                    fallback_password=password,
+                )
+                endpoint_url = resolved.endpoint_url or None
+                username = resolved.username
+                password = resolved.password
+            else:
+                endpoint_url = raw_url or None
+
             comm = Communication(
                 name=comm_data['name'],
                 type=comm_data['type'],
-                host=comm_data.get('host', '127.0.0.1'),
-                port=comm_data.get('port', 4840)
+                host=raw_host or '127.0.0.1',
+                port=raw_port,
+                username=username,
+                password=password,
+                endpoint_ref=endpoint_ref,
+                endpoint_url=endpoint_url,
             )
             communications.append(comm)
         

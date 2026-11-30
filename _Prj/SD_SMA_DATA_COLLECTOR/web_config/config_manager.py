@@ -190,6 +190,18 @@ class CollectorConfigManager:
         for list_key in ("communications", "connections", "points", "groups"):
             if not isinstance(sanitized.get(list_key), list):
                 sanitized[list_key] = []
+        clean_comms: list[dict[str, Any]] = []
+        for item in sanitized["communications"]:
+            if not isinstance(item, dict):
+                continue
+            comm = dict(item)
+            if "password" in comm or "password_enc" in comm:
+                comm["password_configured"] = password_is_configured(comm, "SD_SMA_OPCUA_PASSWORD")
+                comm["password"] = ""
+                comm.pop("password_enc", None)
+                comm.pop("clear_password", None)
+            clean_comms.append(comm)
+        sanitized["communications"] = clean_comms
         if not isinstance(sanitized.get("database"), dict):
             sanitized["database"] = cls.default_payload()["database"]
         database = dict(sanitized["database"])
@@ -229,6 +241,25 @@ class CollectorConfigManager:
         )
         database.pop("password_configured", None)
         stored["database"] = database
+        existing_comms = {
+            str(item.get("name") or ""): item
+            for item in ((existing or {}).get("communications") or [])
+            if isinstance(item, dict) and item.get("name")
+        }
+        if isinstance(stored.get("communications"), list):
+            prepared_comms: list[Any] = []
+            for item in stored["communications"]:
+                if not isinstance(item, dict):
+                    prepared_comms.append(item)
+                    continue
+                old_comm = existing_comms.get(str(item.get("name") or ""), {})
+                if "password" in item or "password_enc" in item or "clear_password" in item or "password" in old_comm:
+                    comm = prepare_password_mapping(self.collector_config_dir, item, old_comm)
+                    comm.pop("password_configured", None)
+                    prepared_comms.append(comm)
+                else:
+                    prepared_comms.append(item)
+            stored["communications"] = prepared_comms
         return stored
 
     def _validate_scope(self, payload: dict[str, Any]) -> None:

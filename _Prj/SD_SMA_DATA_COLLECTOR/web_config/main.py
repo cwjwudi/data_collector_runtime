@@ -233,7 +233,13 @@ def opcua_status() -> dict[str, Any]:
 @app.post("/api/opcua/connect")
 async def opcua_connect(req: OpcUaConnectRequest) -> dict[str, Any]:
     try:
-        return await opcua_browser.connect(host=req.host, port=req.port)
+        return await opcua_browser.connect(
+            host=req.host,
+            port=req.port,
+            username=req.username,
+            password=req.password,
+            endpoint_ref=req.endpoint_ref,
+        )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"连接失败: {exc}") from exc
 

@@ -20,8 +20,11 @@ class ConfigWriteRequest(BaseModel):
 
 
 class OpcUaConnectRequest(BaseModel):
-    host: str = Field(..., min_length=1)
+    host: str = ""
     port: int = Field(default=4840, ge=1, le=65535)
+    username: str = ""
+    password: str = ""
+    endpoint_ref: str | None = None
 
 
 class CollectorStartRequest(BaseModel):
