@@ -16,11 +16,18 @@ from fastapi.staticfiles import StaticFiles
 
 from launcher_imports import ConfigImportManager, FilesystemBrowserError
 from launcher_security import LauncherSecurityStore
+from sd_sma_common.opcua_manager import (
+    OpcUaConfigStore,
+    OpcUaConnectionManager,
+    default_config_store as default_opcua_config_store,
+    default_connection_manager,
+)
 from sd_sma_common.session_bridge import COOKIE_NAME as SDSMA_COOKIE, parse_cookie
 
 
 SESSION_COOKIE = "sd_sma_launcher_admin"
 MANAGED_DB_SERVICES = {"collector_web", "query_web", "db_admin"}
+MANAGED_OPCUA_SERVICES = ("collector_web", "query_web")
 
 
 def create_management_app(
@@ -29,11 +36,25 @@ def create_management_app(
     importer: ConfigImportManager,
     static_dir: Path,
     network: Any | None = None,
+    opcua_store: OpcUaConfigStore | None = None,
+    opcua_manager: OpcUaConnectionManager | None = None,
 ) -> FastAPI:
     app = FastAPI(title="SD SMA Launcher", version="1.0")
     common_web = static_dir.resolve().parent.parent / "_Prj" / "SD_SMA_COMMON" / "sd_sma_common" / "web"
     app.mount("/common", StaticFiles(directory=str(common_web)), name="common")
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+    def _opcua_store() -> OpcUaConfigStore:
+        return opcua_store if opcua_store is not None else default_opcua_config_store()
+
+    def _opcua_manager() -> OpcUaConnectionManager:
+        return opcua_manager if opcua_manager is not None else default_connection_manager
+
+    def _restart_opcua_services() -> list[str]:
+        affected = list(MANAGED_OPCUA_SERVICES)
+        if supervisor is not None:
+            supervisor.restart_if_running(affected)
+        return affected
 
     @app.middleware("http")
     async def local_origin_guard(request: Request, call_next: Any) -> Response:
@@ -220,6 +241,79 @@ def create_management_app(
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(400, f"连接失败：{exc}") from exc
         return {"ok": True, "message": "数据库连接成功"}
+
+    @app.get("/api/launcher/opcua/endpoints")
+    def opcua_endpoints(request: Request) -> dict[str, Any]:
+        require_admin(request)
+        return _opcua_store().list_public_endpoints()
+
+    @app.post("/api/launcher/opcua/endpoints")
+    async def save_opcua_endpoint(request: Request) -> dict[str, Any]:
+        require_admin(request)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "请求体必须是 JSON 对象")
+        name = str(body.get("name") or "").strip()
+        payload: dict[str, Any] = {
+            key: body[key]
+            for key in ("endpoint_url", "host", "port", "username", "password", "clear_password", "namespace", "timeout_s")
+            if key in body
+        }
+        try:
+            saved = _opcua_store().save_endpoint(name, payload, set_default=bool(body.get("set_default")))
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        affected = _restart_opcua_services()
+        return {
+            "ok": True,
+            "endpoint": saved,
+            "default_endpoint": _opcua_store().load_raw()["default_endpoint"],
+            "restarted_services": affected,
+        }
+
+    @app.put("/api/launcher/opcua/default")
+    async def set_default_opcua_endpoint(request: Request) -> dict[str, Any]:
+        require_admin(request)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "请求体必须是 JSON 对象")
+        name = str(body.get("name") or "").strip()
+        try:
+            default_name = _opcua_store().set_default_endpoint(name)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        affected = _restart_opcua_services()
+        return {"ok": True, "default_endpoint": default_name, "restarted_services": affected}
+
+    @app.delete("/api/launcher/opcua/endpoints/{name}")
+    def delete_opcua_endpoint(name: str, request: Request) -> dict[str, Any]:
+        require_admin(request)
+        if not _opcua_store().delete_endpoint(name):
+            raise HTTPException(404, "OPC UA 端点不存在")
+        affected = _restart_opcua_services()
+        return {
+            "ok": True,
+            "default_endpoint": _opcua_store().load_raw()["default_endpoint"],
+            "restarted_services": affected,
+        }
+
+    @app.post("/api/launcher/opcua/endpoints/{name}/test")
+    async def test_opcua_endpoint(name: str, request: Request) -> dict[str, Any]:
+        require_admin(request)
+        endpoint = _opcua_store().get_endpoint(name)
+        if endpoint is None:
+            raise HTTPException(404, "OPC UA 端点不存在")
+        result = await _opcua_manager().check_connection(
+            endpoint.endpoint_url,
+            username=endpoint.username,
+            password=endpoint.password,
+            timeout_s=endpoint.timeout_s,
+        )
+        if not result.get("ok"):
+            raise HTTPException(400, str(result.get("message") or "OPC UA 连接失败"))
+        return result
 
     @app.get("/api/launcher/filesystem/roots")
     def filesystem_roots(request: Request) -> dict[str, Any]:

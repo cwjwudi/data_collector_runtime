@@ -1,4 +1,4 @@
-const state={status:null,unlocked:false,pinMode:"undecided",credentials:[],assignments:{},currentPath:"",parentPath:"",selectedPath:"",previewToken:"",rootSignature:""};
+const state={status:null,unlocked:false,pinMode:"undecided",credentials:[],assignments:{},opcuaEndpoints:{},opcuaDefault:"",currentPath:"",parentPath:"",selectedPath:"",previewToken:"",rootSignature:""};
 const $=id=>document.getElementById(id);
 
 async function api(url,options={}){
@@ -55,7 +55,7 @@ $("pinForm").addEventListener("submit",async event=>{event.preventDefault();cons
 function updateLockButton(){if(state.pinMode==="disabled")$("lockButton").textContent="PIN 未启用";else $("lockButton").textContent=state.unlocked?"锁定管理":"管理操作";}
 $("lockButton").onclick=async()=>{if(state.pinMode==="disabled"){document.querySelector('[data-page="settings"]').click();return;}if(state.unlocked){await api("/api/launcher/auth/lock",{method:"POST"});state.unlocked=false;updateLockButton();toast("已锁定");}else await ensureAdmin();};
 
-document.querySelectorAll(".nav").forEach(button=>button.onclick=async()=>{document.querySelectorAll(".nav").forEach(item=>item.classList.toggle("active",item===button));document.querySelectorAll(".page").forEach(page=>page.classList.remove("active"));$(`${button.dataset.page}Page`).classList.add("active");if(button.dataset.page==="credentials"&&await ensureAdmin())await loadCredentials();if(button.dataset.page==="import"&&await ensureAdmin())await loadRoots();if(button.dataset.page==="settings")await refreshStatus();});
+document.querySelectorAll(".nav").forEach(button=>button.onclick=async()=>{document.querySelectorAll(".nav").forEach(item=>item.classList.toggle("active",item===button));document.querySelectorAll(".page").forEach(page=>page.classList.remove("active"));$(`${button.dataset.page}Page`).classList.add("active");if(button.dataset.page==="credentials"&&await ensureAdmin())await loadCredentials();if(button.dataset.page==="opcua"&&await ensureAdmin())await loadOpcuaEndpoints();if(button.dataset.page==="import"&&await ensureAdmin())await loadRoots();if(button.dataset.page==="settings")await refreshStatus();});
 
 async function loadCredentials(){try{const data=await api("/api/launcher/credentials");state.credentials=data.credentials;state.assignments=data.assignments;renderCredentials();}catch(error){if(error.status===401)state.unlocked=false;toast(error.message);}}
 function renderCredentials(){
@@ -71,6 +71,145 @@ $("credentialForm").addEventListener("submit",async event=>{event.preventDefault
 async function saveAssignment(service,credential_id){try{await api(`/api/launcher/credentials/assignments/${service}`,{method:"PUT",body:JSON.stringify({credential_id})});toast("分配已保存，运行中的服务正在重启");await loadCredentials();}catch(error){toast(error.message);}}
 async function testCredential(id){try{const result=await api(`/api/launcher/credentials/${id}/test`,{method:"POST"});toast(result.message);}catch(error){toast(error.message);}}
 async function deleteCredential(row){if(!await confirmAction("删除凭据",`删除“${row.name}”并取消所有服务分配？`))return;try{await api(`/api/launcher/credentials/${row.id}`,{method:"DELETE"});toast("凭据已删除");await loadCredentials();}catch(error){toast(error.message);}}
+
+async function loadOpcuaEndpoints(){
+  try{
+    const data=await api("/api/launcher/opcua/endpoints");
+    state.opcuaDefault=data.default_endpoint||"";
+    state.opcuaEndpoints=data.endpoints||{};
+    renderOpcuaEndpoints();
+  }catch(error){
+    if(error.status===401)state.unlocked=false;
+    toast(error.message);
+  }
+}
+function renderOpcuaEndpoints(){
+  const list=$("opcuaEndpointList");
+  list.replaceChildren();
+  const entries=Object.values(state.opcuaEndpoints||{});
+  if(!entries.length){
+    const empty=document.createElement("p");
+    empty.className="hint";
+    empty.textContent=SdI18n.t('launcher.opcua.empty');
+    list.append(empty);
+    return;
+  }
+  for(const row of entries){
+    const isDefault=row.name===state.opcuaDefault;
+    const item=document.createElement("div");
+    item.className="credential";
+    const info=document.createElement("div");
+    const heading=document.createElement("div");
+    heading.className="opcua-heading";
+    const name=document.createElement("strong");
+    name.textContent=row.name;
+    heading.append(name);
+    if(isDefault){
+      const badge=document.createElement("span");
+      badge.className="opcua-default-badge";
+      badge.textContent=SdI18n.t('launcher.opcua.defaultBadge');
+      heading.append(badge);
+    }
+    const detail=document.createElement("div");
+    detail.textContent=SdI18n.t('launcher.opcua.detailLine',{
+      url:row.endpoint_url||"-",
+      user:row.username||SdI18n.t('launcher.opcua.anonymous'),
+      pwd:row.password_configured?SdI18n.t('launcher.opcua.pwdConfigured'):SdI18n.t('launcher.opcua.pwdEmpty'),
+      ns:row.namespace??6,
+      timeout:row.timeout_s??5,
+    });
+    info.append(heading,detail);
+    const actions=document.createElement("div");
+    actions.className="credential-actions";
+    const edit=document.createElement("button");
+    edit.textContent=SdI18n.t('launcher.opcua.edit');
+    edit.onclick=()=>openOpcuaEndpoint(row);
+    const test=document.createElement("button");
+    test.textContent=SdI18n.t('launcher.opcua.test');
+    test.onclick=()=>testOpcuaEndpoint(row.name);
+    const setDef=document.createElement("button");
+    setDef.textContent=SdI18n.t('launcher.opcua.setDefault');
+    setDef.disabled=isDefault;
+    setDef.onclick=()=>setDefaultOpcuaEndpoint(row.name);
+    const remove=document.createElement("button");
+    remove.textContent=SdI18n.t('launcher.opcua.delete');
+    remove.className="danger";
+    remove.onclick=()=>deleteOpcuaEndpoint(row.name);
+    actions.append(edit,test,setDef,remove);
+    item.append(info,actions);
+    list.append(item);
+  }
+}
+function openOpcuaEndpoint(row={}){
+  const editing=Boolean(row.name);
+  $("opcuaOriginalName").value=row.name||"";
+  $("opcuaName").value=row.name||"";
+  $("opcuaName").readOnly=editing;
+  $("opcuaUrl").value=row.endpoint_url||"opc.tcp://127.0.0.1:4840/";
+  $("opcuaNamespace").value=row.namespace??6;
+  $("opcuaTimeout").value=row.timeout_s??5;
+  $("opcuaUsername").value=row.username||"";
+  $("opcuaPassword").value="";
+  $("opcuaClearPassword").checked=false;
+  $("opcuaSetDefault").checked=editing?row.name===state.opcuaDefault:!Object.keys(state.opcuaEndpoints||{}).length;
+  $("opcuaError").textContent="";
+  $("opcuaDialog").showModal();
+}
+$("newOpcuaEndpoint").onclick=async()=>{if(await ensureAdmin())openOpcuaEndpoint();};
+$("opcuaCancel").onclick=()=>$("opcuaDialog").close("cancel");
+$("opcuaForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(event.submitter&&event.submitter.id!=="opcuaSave"){$("opcuaDialog").close("cancel");return;}
+  const body={
+    name:$("opcuaName").value.trim(),
+    endpoint_url:$("opcuaUrl").value.trim(),
+    namespace:Number($("opcuaNamespace").value||6),
+    timeout_s:Number($("opcuaTimeout").value||5),
+    username:$("opcuaUsername").value.trim(),
+    password:$("opcuaPassword").value,
+    clear_password:$("opcuaClearPassword").checked,
+    set_default:$("opcuaSetDefault").checked,
+  };
+  try{
+    await api("/api/launcher/opcua/endpoints",{method:"POST",body:JSON.stringify(body)});
+    $("opcuaDialog").close();
+    toast(SdI18n.t('launcher.opcua.saved'));
+    await loadOpcuaEndpoints();
+  }catch(error){
+    $("opcuaError").textContent=error.message;
+  }
+});
+async function testOpcuaEndpoint(name){
+  toast(SdI18n.t('launcher.opcua.testing'));
+  try{
+    const result=await api(`/api/launcher/opcua/endpoints/${encodeURIComponent(name)}/test`,{method:"POST"});
+    const message=result.product_name
+      ?SdI18n.t('launcher.opcua.testOk',{product:result.product_name,state:result.server_state||"-",count:result.namespace_count??0})
+      :SdI18n.t('launcher.opcua.testOkSimple',{count:result.namespace_count??0});
+    toast(message);
+  }catch(error){
+    toast(error.message);
+  }
+}
+async function setDefaultOpcuaEndpoint(name){
+  try{
+    await api("/api/launcher/opcua/default",{method:"PUT",body:JSON.stringify({name})});
+    toast(SdI18n.t('launcher.opcua.defaultSaved'));
+    await loadOpcuaEndpoints();
+  }catch(error){
+    toast(error.message);
+  }
+}
+async function deleteOpcuaEndpoint(name){
+  if(!await confirmAction(SdI18n.t('launcher.opcua.deleteTitle'),SdI18n.t('launcher.opcua.deleteConfirm',{name})))return;
+  try{
+    await api(`/api/launcher/opcua/endpoints/${encodeURIComponent(name)}`,{method:"DELETE"});
+    toast(SdI18n.t('launcher.opcua.deleted'));
+    await loadOpcuaEndpoints();
+  }catch(error){
+    toast(error.message);
+  }
+}
 
 function renderRoots(roots,preserveBrowser=false){const signature=JSON.stringify(roots.map(row=>[row.path,row.exists]));if(preserveBrowser&&signature===state.rootSignature)return;state.rootSignature=signature;const grid=$("rootGrid");grid.replaceChildren();for(const row of roots){const button=document.createElement("button");button.className="root";button.textContent=`${row.name}\n${row.path}`;button.disabled=!row.exists;button.onclick=()=>browse(row.path);grid.append(button);}if(!preserveBrowser){$("entryGrid").replaceChildren();$("browserPath").textContent="请选择 U 盘或导入箱";}}
 async function refreshImportRoots(preserveBrowser=true,silent=false){try{const data=await api("/api/launcher/filesystem/roots");renderRoots(data.roots||[],preserveBrowser);}catch(error){if(!silent)toast(error.message);}}

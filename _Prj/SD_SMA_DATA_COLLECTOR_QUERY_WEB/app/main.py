@@ -55,6 +55,7 @@ COMMON_ROOT = BASE_DIR.parent / "SD_SMA_COMMON"
 if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
+from sd_sma_common.opcua_manager import default_config_store as default_opcua_config_store
 from sd_sma_common.session_bridge import install_session_middleware
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
@@ -1296,11 +1297,12 @@ def get_config_profile() -> dict[str, Any]:
 
 
 @app.post("/api/config/profile")
-def save_config_profile(payload: dict[str, Any]) -> dict[str, Any]:
+async def save_config_profile(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         profile, prune = config_store.replace_active_profile(payload)
         _apply_runtime_settings(_load_app_settings())
         _clear_plugin_snapshots()
+        await opcua_client.close_pool()
         return {"status": "saved", "profile": profile, "prune": prune}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2002,11 +2004,24 @@ def get_opcua_config() -> dict[str, Any]:
     return config_store.get_public_opcua_settings()
 
 
-async def _run_opcua_connection_check(
+@app.get("/api/config/opcua/central-endpoints")
+def get_central_opcua_endpoints() -> dict[str, Any]:
+    return default_opcua_config_store().list_public_endpoints()
+
+
+def _resolve_opcua_request_target(
+    endpoint_ref: str,
     endpoint_url: str,
     username: str,
     password: str,
-) -> dict[str, Any]:
+) -> tuple[str, str, str]:
+    ref = str(endpoint_ref or "").strip()
+    if ref:
+        central = default_opcua_config_store().get_endpoint(ref)
+        if central is None:
+            raise HTTPException(status_code=400, detail=f"未找到集中 OPC UA 端点: {ref}")
+        return central.endpoint_url, central.username, central.password
+
     endpoint = normalize_opcua_endpoint_url(endpoint_url)
     saved = config_store.get_opcua_settings()
     if not endpoint:
@@ -2015,8 +2030,23 @@ async def _run_opcua_connection_check(
         username = str(saved.get("username", "") or "")
     if not password:
         password = str(saved.get("password", "") or "")
+    return endpoint, username, password
 
-    result = await opcua_client.check_connection(endpoint, username, password)
+
+async def _run_opcua_connection_check(
+    endpoint_url: str,
+    username: str,
+    password: str,
+    *,
+    endpoint_ref: str = "",
+) -> dict[str, Any]:
+    endpoint, resolved_user, resolved_password = _resolve_opcua_request_target(
+        endpoint_ref,
+        endpoint_url,
+        username,
+        password,
+    )
+    result = await opcua_client.check_connection(endpoint, resolved_user, resolved_password)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=str(result.get("message", "OPC UA 连接失败")))
     return result
@@ -2024,16 +2054,12 @@ async def _run_opcua_connection_check(
 
 @app.post("/api/config/opcua/browse")
 async def browse_opcua_nodes(payload: OpcUaBrowseRequest) -> dict[str, Any]:
-    endpoint = normalize_opcua_endpoint_url(payload.endpoint_url)
-    username = payload.username
-    password = payload.password
-    saved = config_store.get_opcua_settings()
-    if not endpoint:
-        endpoint = normalize_opcua_endpoint_url(str(saved.get("endpoint_url", "") or ""))
-    if not username:
-        username = str(saved.get("username", "") or "")
-    if not password:
-        password = str(saved.get("password", "") or "")
+    endpoint, username, password = _resolve_opcua_request_target(
+        payload.endpoint_ref,
+        payload.endpoint_url,
+        payload.username,
+        payload.password,
+    )
     try:
         items = await opcua_client.browse_children(endpoint, payload.node_id, username, password)
     except ValueError as exc:
@@ -2051,8 +2077,11 @@ async def save_opcua_config(payload: OpcUaSettingsRequest) -> dict[str, Any]:
                 payload.endpoint_url,
                 payload.username,
                 payload.password,
+                endpoint_ref=payload.endpoint_ref,
             )
-        return config_store.save_opcua_settings(payload.model_dump(exclude={"test_only"}))
+        saved = config_store.save_opcua_settings(payload.model_dump(exclude={"test_only"}))
+        await opcua_client.close_pool()
+        return saved
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -2061,4 +2090,9 @@ async def save_opcua_config(payload: OpcUaSettingsRequest) -> dict[str, Any]:
 async def check_opcua_connection(request: Request, payload: OpcUaSettingsRequest | None = None) -> dict[str, Any]:
     _enforce_rate_limit(request)
     body = payload or OpcUaSettingsRequest()
-    return await _run_opcua_connection_check(body.endpoint_url, body.username, body.password)
+    return await _run_opcua_connection_check(
+        body.endpoint_url,
+        body.username,
+        body.password,
+        endpoint_ref=body.endpoint_ref,
+    )

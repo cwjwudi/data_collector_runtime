@@ -29,6 +29,7 @@ COMMON_ROOT = COLLECTOR_ROOT.parent / "SD_SMA_COMMON"
 if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
+from sd_sma_common.opcua_manager import default_config_store as default_opcua_config_store
 from sd_sma_common.session_bridge import install_session_middleware
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
@@ -223,6 +224,11 @@ def append_point_from_node(body: dict[str, Any]) -> dict[str, Any]:
         return {"status": "ok", "point": point_item, "payload": new_payload}
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/opcua/central-endpoints")
+def opcua_central_endpoints() -> dict[str, Any]:
+    return default_opcua_config_store().list_public_endpoints()
 
 
 @app.get("/api/opcua/status")

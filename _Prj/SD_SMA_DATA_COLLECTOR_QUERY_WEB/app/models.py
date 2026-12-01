@@ -142,6 +142,7 @@ class PluginCursorRequest(BaseModel):
 
 
 class OpcUaSettingsRequest(BaseModel):
+    endpoint_ref: str = ""
     endpoint_url: str = ""
     username: str = ""
     password: str = ""
@@ -152,6 +153,7 @@ class OpcUaSettingsRequest(BaseModel):
 
 
 class OpcUaBrowseRequest(BaseModel):
+    endpoint_ref: str = ""
     endpoint_url: str = ""
     username: str = ""
     password: str = ""

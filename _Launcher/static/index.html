@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
   <title>SD SMA 管理中心</title>
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=20261201_01">
 </head>
 <body>
   <div id="securityWarning" class="security-warning hidden">管理员 PIN 未启用：当前网络中的访问者可以执行全部管理操作。</div>
@@ -17,6 +17,7 @@
     <button class="nav active" data-page="services">服务状态</button>
     <button class="nav" data-page="import">导入配置</button>
     <button class="nav" data-page="credentials">数据库密码</button>
+    <button class="nav" data-page="opcua" data-i18n="launcher.opcua.nav"></button>
     <button class="nav" data-page="settings">系统设置</button>
   </nav>
 
@@ -67,6 +68,17 @@
       </div>
     </section>
 
+    <section id="opcuaPage" class="page">
+      <div class="panel">
+        <div class="panel-title">
+          <h2 data-i18n="launcher.opcua.title"></h2>
+          <button id="newOpcuaEndpoint" class="primary" data-i18n="launcher.opcua.add"></button>
+        </div>
+        <p class="hint" data-i18n="launcher.opcua.storageHint"></p>
+        <div id="opcuaEndpointList" class="credential-list"></div>
+      </div>
+    </section>
+
     <section id="settingsPage" class="page">
       <div class="settings-grid">
         <div class="panel">
@@ -111,13 +123,37 @@
     </form>
   </dialog>
 
+  <dialog id="opcuaDialog">
+    <form method="dialog" id="opcuaForm">
+      <h2 id="opcuaDialogTitle" data-i18n="launcher.opcua.dialogTitle"></h2>
+      <input id="opcuaOriginalName" type="hidden">
+      <label><span data-i18n="launcher.opcua.nameLabel"></span><input id="opcuaName" required maxlength="60" data-i18n-placeholder="launcher.opcua.namePlaceholder"></label>
+      <label><span data-i18n="launcher.opcua.urlLabel"></span><input id="opcuaUrl" required data-i18n-placeholder="launcher.opcua.urlPlaceholder"></label>
+      <div class="two-cols">
+        <label><span data-i18n="launcher.opcua.namespaceLabel"></span><input id="opcuaNamespace" type="number" min="0" value="6"></label>
+        <label><span data-i18n="launcher.opcua.timeoutLabel"></span><input id="opcuaTimeout" type="number" min="0.5" step="0.5" value="5"></label>
+      </div>
+      <div class="two-cols">
+        <label><span data-i18n="launcher.opcua.usernameLabel"></span><input id="opcuaUsername" autocomplete="off"></label>
+        <label><span data-i18n="launcher.opcua.passwordLabel"></span><input id="opcuaPassword" type="password" autocomplete="new-password"><small data-i18n="launcher.opcua.passwordHint"></small></label>
+      </div>
+      <label class="checkbox-row"><input id="opcuaClearPassword" type="checkbox"><span data-i18n="launcher.opcua.clearPassword"></span></label>
+      <label class="checkbox-row"><input id="opcuaSetDefault" type="checkbox"><span data-i18n="launcher.opcua.setDefaultLabel"></span></label>
+      <p id="opcuaError" class="error"></p>
+      <div class="dialog-actions">
+        <button id="opcuaCancel" type="button" value="cancel" class="secondary" data-i18n="launcher.opcua.cancel"></button>
+        <button id="opcuaSave" type="submit" value="default" class="primary" data-i18n="launcher.opcua.save"></button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="confirmDialog">
     <form method="dialog"><h2 id="confirmTitle">确认操作</h2><p id="confirmText"></p><div class="dialog-actions"><button value="cancel" class="secondary">取消</button><button value="ok" class="danger">确认</button></div></form>
   </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/common/zh.js?v=20261026_01"></script>
+  <script src="/common/zh.js?v=20261201_01"></script>
   <script src="/common/i18n.js?v=20261026_01"></script>
-  <script src="/static/app.js?v=20261026_02"></script>
+  <script src="/static/app.js?v=20261201_01"></script>
 </body>
 </html>

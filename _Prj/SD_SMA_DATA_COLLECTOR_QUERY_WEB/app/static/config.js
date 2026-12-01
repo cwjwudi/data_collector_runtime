@@ -200,6 +200,7 @@ async function browseOpcuaNodes(nodeId, container) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      endpoint_ref: payload.endpoint_ref,
       endpoint_url: payload.endpoint_url,
       username: payload.username,
       password: payload.password,
@@ -296,6 +297,73 @@ function fillAppSettingsForm(data) {
 
 const OPCUA_DEFAULT_HOST = '127.0.0.1';
 const OPCUA_DEFAULT_PORT = 4840;
+let centralOpcuaData = { default_endpoint: '', endpoints: {} };
+
+async function loadCentralOpcuaEndpoints() {
+  const data = await fetchJson('/api/config/opcua/central-endpoints');
+  centralOpcuaData = {
+    default_endpoint: String(data?.default_endpoint || ''),
+    endpoints: data?.endpoints && typeof data.endpoints === 'object' ? data.endpoints : {},
+  };
+  const select = document.getElementById('appOpcuaEndpointRef');
+  if (select) {
+    renderCentralOpcuaSelect(select.value || '');
+    syncOpcuaCentralInputState();
+  }
+}
+
+function renderCentralOpcuaSelect(selectedRef) {
+  const select = document.getElementById('appOpcuaEndpointRef');
+  if (!select) return;
+  const ref = String(selectedRef || '').trim();
+  const endpoints = centralOpcuaData.endpoints || {};
+  const defaultName = centralOpcuaData.default_endpoint || '';
+  const options = [{ value: '', label: SdI18n.t('query.config.opcua.customOption') }];
+  for (const [name, info] of Object.entries(endpoints)) {
+    const url = info?.endpoint_url || '';
+    const defaultSuffix = name === defaultName ? ` [${SdI18n.t('query.config.opcua.defaultTag')}]` : '';
+    options.push({
+      value: name,
+      label: url ? `${name}${defaultSuffix} (${url})` : `${name}${defaultSuffix}`,
+    });
+  }
+  if (ref && !Object.prototype.hasOwnProperty.call(endpoints, ref)) {
+    options.push({ value: ref, label: ref });
+  }
+  replaceSelectOptions(select, options, ref);
+}
+
+function syncOpcuaCentralInputState() {
+  const select = document.getElementById('appOpcuaEndpointRef');
+  const infoEl = document.getElementById('appOpcuaCentralInfo');
+  if (!select) return;
+  const ref = String(select.value || '').trim();
+  const isCentral = Boolean(ref);
+  for (const id of ['appOpcuaHost', 'appOpcuaPort', 'appOpcuaUsername', 'appOpcuaPassword', 'appOpcuaClearPassword']) {
+    const el = document.getElementById(id);
+    if (el) el.disabled = isCentral;
+  }
+  if (!infoEl) return;
+  if (!isCentral) {
+    infoEl.textContent = '';
+    infoEl.className = 'muted inline-hint';
+    return;
+  }
+  const ep = (centralOpcuaData.endpoints || {})[ref];
+  if (!ep) {
+    infoEl.textContent = SdI18n.t('query.config.opcua.missingEndpoint', { name: ref });
+    infoEl.className = 'muted inline-hint warn';
+    return;
+  }
+  infoEl.textContent = SdI18n.t('query.config.opcua.centralInfo', {
+    url: ep.endpoint_url || '-',
+    user: ep.username || SdI18n.t('query.config.opcua.centralAnonymous'),
+    pwd: ep.password_configured
+      ? SdI18n.t('query.config.opcua.centralPwdSet')
+      : SdI18n.t('query.config.opcua.centralPwdNone'),
+  });
+  infoEl.className = 'muted inline-hint';
+}
 
 function parseOpcuaEndpoint(endpointUrl) {
   const raw = String(endpointUrl || '').trim();
@@ -332,14 +400,18 @@ function clampPollIntervalMs(raw) {
 }
 
 function getOpcuaPayload() {
+  const endpointRef = String(document.getElementById('appOpcuaEndpointRef')?.value || '').trim();
   return {
-    endpoint_url: buildOpcuaEndpointUrl(
-      document.getElementById('appOpcuaHost').value,
-      document.getElementById('appOpcuaPort').value,
-    ),
-    username: document.getElementById('appOpcuaUsername').value.trim(),
-    password: document.getElementById('appOpcuaPassword').value,
-    clear_password: document.getElementById('appOpcuaClearPassword').checked,
+    endpoint_ref: endpointRef,
+    endpoint_url: endpointRef
+      ? ''
+      : buildOpcuaEndpointUrl(
+          document.getElementById('appOpcuaHost').value,
+          document.getElementById('appOpcuaPort').value,
+        ),
+    username: endpointRef ? '' : document.getElementById('appOpcuaUsername').value.trim(),
+    password: endpointRef ? '' : document.getElementById('appOpcuaPassword').value,
+    clear_password: endpointRef ? false : document.getElementById('appOpcuaClearPassword').checked,
     heartbeat_node: document.getElementById('appOpcuaHeartbeatNode').value.trim(),
     poll_interval_ms: clampPollIntervalMs(document.getElementById('appOpcuaPollIntervalMs').value),
     nodes: syncOpcuaNodesFromDom(),
@@ -373,6 +445,7 @@ function collectPluginSqlWriteback() {
 
 function fillOpcuaForm(data) {
   const settings = data || {};
+  renderCentralOpcuaSelect(settings.endpoint_ref || '');
   const endpoint = parseOpcuaEndpoint(settings.endpoint_url || '');
   document.getElementById('appOpcuaHost').value = endpoint.host;
   document.getElementById('appOpcuaPort').value = endpoint.port;
@@ -381,6 +454,7 @@ function fillOpcuaForm(data) {
   passwordInput.value = '';
   passwordInput.placeholder = settings.password_configured ? '已配置；留空保持不变' : '输入 OPC UA 密码';
   document.getElementById('appOpcuaClearPassword').checked = false;
+  syncOpcuaCentralInputState();
   document.getElementById('appOpcuaHeartbeatNode').value = settings.heartbeat_node || '';
   document.getElementById('appOpcuaPollIntervalMs').value = clampPollIntervalMs(
     settings.poll_interval_ms ?? 500,
@@ -2416,6 +2490,11 @@ async function initConfigPage() {
   document.querySelectorAll('.config-editor .tab-btn').forEach(btn => {
     btn.addEventListener('click', () => activateConfigTab(btn.dataset.tab));
   });
+  const centralSelect = document.getElementById('appOpcuaEndpointRef');
+  if (centralSelect) {
+    centralSelect.addEventListener('change', syncOpcuaCentralInputState);
+  }
+  await loadCentralOpcuaEndpoints().catch(() => {});
   await loadConfigProfiles();
   await loadWorkingProfile();
   await loadViews();

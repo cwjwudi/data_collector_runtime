@@ -62,6 +62,7 @@ from launcher_settings import (  # noqa: E402
 )
 from launcher_supervisor import ServiceSupervisor  # noqa: E402
 from launcher_web import ManagementServer, create_management_app  # noqa: E402
+from sd_sma_common.opcua_manager import default_config_store as default_opcua_config_store  # noqa: E402
 from sd_sma_common.session_bridge import load_or_create_secret  # noqa: E402
 
 DEFAULT_SERVICE_LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -917,6 +918,11 @@ def start_service(python: Path, config: dict[str, Any], service: dict[str, Any])
     # Let query_web also write its own rotated app.log when SD_SMA_LOG_DIR is set.
     if "SD_SMA_LOG_DIR" not in service_env:
         service_env = {**service_env, "SD_SMA_LOG_DIR": str(log_dir)}
+    if "SD_SMA_DATA_ROOT" not in service_env:
+        service_env = {**service_env, "SD_SMA_DATA_ROOT": str(DATA_ROOT)}
+    opcua_config_env = os.environ.get("SD_SMA_OPCUA_CONFIG", "").strip()
+    if "SD_SMA_OPCUA_CONFIG" not in service_env and opcua_config_env:
+        service_env = {**service_env, "SD_SMA_OPCUA_CONFIG": opcua_config_env}
     session_secret = os.environ.get("SD_SMA_SESSION_SECRET", "").strip()
     if session_secret:
         service_env = {**service_env, "SD_SMA_SESSION_SECRET": session_secret}
@@ -1252,7 +1258,15 @@ def main() -> int:
         management_host = NETWORK_HOSTS[network_store.mode]
         management_port = int(management.get("port", 8090))
         network = NetworkAccessController(network_store, supervisor)
-        app = create_management_app(supervisor, security, importer, LAUNCHER_DIR / "static", network)
+        opcua_store = default_opcua_config_store(DATA_ROOT)
+        app = create_management_app(
+            supervisor,
+            security,
+            importer,
+            LAUNCHER_DIR / "static",
+            network,
+            opcua_store=opcua_store,
+        )
         management_server = ManagementServer(app, host=management_host, port=management_port)
         network.attach_management_server(management_server)
         try:

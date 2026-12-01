@@ -94,6 +94,11 @@
 
         <div class="settings-subsection settings-subsection-opcua">
           <h3 class="subsection-title">连接</h3>
+          <div class="row">
+            <label for="appOpcuaEndpointRef" data-i18n="query.config.opcua.centralEndpoint"></label>
+            <select id="appOpcuaEndpointRef"></select>
+            <span id="appOpcuaCentralInfo" class="muted inline-hint"></span>
+          </div>
           <p class="hint subsection-hint">分别填写 PLC 的 IP 与端口（无需写 opc.tcp:// 前缀）</p>
           <div class="row opcua-endpoint-row">
             <label for="appOpcuaHost">IP</label>
@@ -409,8 +414,8 @@
       </div>
     </div>
     <div id="opcuaNodePicker" class="opcua-node-picker" hidden></div>
-    <script src="/common/zh.js?v=20261028_02"></script>
+    <script src="/common/zh.js?v=20261201_01"></script>
     <script src="/common/i18n.js?v=20261020_03"></script>
-    <script src="/static/config.js?v=20261028_03"></script>
+    <script src="/static/config.js?v=20261201_01"></script>
   </body>
 </html>

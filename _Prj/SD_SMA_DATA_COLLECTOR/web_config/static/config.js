@@ -1,3 +1,4 @@
+const centralEndpointSelect = document.getElementById("opcua-central-select");
 const hostInput = document.getElementById("opcua-host");
 const portInput = document.getElementById("opcua-port");
 const statusEl = document.getElementById("opcua-status");
@@ -18,6 +19,8 @@ const confirmModalConfirm = document.getElementById("confirm-modal-confirm");
 
 let currentConfig = createDefaultConfig();
 let currentFilename = "";
+let centralOpcuaData = { default_endpoint: "", endpoints: {} };
+let selectedBrowserEndpointRef = "";
 let multiSelectModal = null;
 let groupConfigModal = null;
 const PAGE_STATE_KEY = "sd_sma_collector_web_state_v1";
@@ -129,10 +132,20 @@ function savePageState() {
     persistedConfig.database.clear_password = false;
     delete persistedConfig.database.password_enc;
   }
+  if (Array.isArray(persistedConfig.communications)) {
+    for (const comm of persistedConfig.communications) {
+      if (comm && typeof comm === "object") {
+        if ("password" in comm) comm.password = "";
+        delete comm.password_enc;
+        delete comm.clear_password;
+      }
+    }
+  }
   const state = {
     currentConfig: persistedConfig,
     currentFilename,
     activeTab,
+    opcuaEndpointRef: centralEndpointSelect ? centralEndpointSelect.value || "" : selectedBrowserEndpointRef,
     opcuaHost: hostInput.value || "",
     opcuaPort: portInput.value || "",
     browseNodeId: browseNodeInput.value || "",
@@ -160,6 +173,9 @@ function loadPageState() {
       }
       if (typeof parsed.currentFilename === "string") {
         currentFilename = parsed.currentFilename;
+      }
+      if (typeof parsed.opcuaEndpointRef === "string") {
+        selectedBrowserEndpointRef = parsed.opcuaEndpointRef;
       }
       if (typeof parsed.opcuaHost === "string") {
         hostInput.value = parsed.opcuaHost;
@@ -909,11 +925,83 @@ function getGroupNameOptions() {
     .map((name) => ({ value: name, label: name }));
 }
 
+function getCentralOpcuaOptions(currentRef = "") {
+  const ref = String(currentRef || "").trim();
+  const endpoints = centralOpcuaData.endpoints || {};
+  const defaultName = centralOpcuaData.default_endpoint || "";
+  const options = [{ value: "", label: SdI18n.t('collector.opcua.customOption') }];
+  for (const [name, info] of Object.entries(endpoints)) {
+    const url = info && info.endpoint_url ? info.endpoint_url : "";
+    const tag = name === defaultName ? ` [${SdI18n.t('collector.opcua.defaultTag')}]` : "";
+    options.push({
+      value: name,
+      label: url ? `${name}${tag} (${url})` : `${name}${tag}`,
+    });
+  }
+  if (ref && !Object.prototype.hasOwnProperty.call(endpoints, ref)) {
+    options.push({
+      value: ref,
+      label: SdI18n.t('collector.opcua.missingEndpoint', { name: ref }),
+    });
+  }
+  return options;
+}
+
+function syncBrowserCentralInputState() {
+  const ref = centralEndpointSelect ? String(centralEndpointSelect.value || "").trim() : "";
+  selectedBrowserEndpointRef = ref;
+  const isCentral = Boolean(ref);
+  hostInput.disabled = isCentral;
+  portInput.disabled = isCentral;
+}
+
+function renderBrowserCentralSelect() {
+  if (!centralEndpointSelect) {
+    return;
+  }
+  const options = getCentralOpcuaOptions(selectedBrowserEndpointRef);
+  centralEndpointSelect.innerHTML = "";
+  for (const opt of options) {
+    const el = document.createElement("option");
+    el.value = opt.value;
+    el.textContent = opt.label;
+    centralEndpointSelect.appendChild(el);
+  }
+  centralEndpointSelect.value = selectedBrowserEndpointRef || "";
+  syncBrowserCentralInputState();
+}
+
+async function loadCentralOpcuaEndpoints() {
+  const data = await api("/api/opcua/central-endpoints");
+  centralOpcuaData = {
+    default_endpoint: String((data && data.default_endpoint) || ""),
+    endpoints: data && data.endpoints && typeof data.endpoints === "object" ? data.endpoints : {},
+  };
+  renderBrowserCentralSelect();
+  renderCommunications();
+}
+
 function renderCommunications() {
   const panel = document.getElementById("tab-communications");
   panel.innerHTML = "";
-  appendHeaders(panel, ["名称(name)", "类型(type)", "主机(host)", "端口(port)", "操作"]);
+  appendHeaders(panel, [
+    "名称(name)",
+    "类型(type)",
+    SdI18n.t('collector.opcua.colCentralEndpoint'),
+    "主机(host)",
+    "端口(port)",
+    "操作",
+  ]);
   currentConfig.communications.forEach((item, idx) => {
+    const ref = String(item.endpoint_ref || "").trim();
+    const hostEl = createInput(item.host || "", (v) => (currentConfig.communications[idx].host = v));
+    const portEl = createInput(
+      item.port || 4840,
+      (v) => (currentConfig.communications[idx].port = Number(v) || 4840),
+      "number",
+    );
+    hostEl.disabled = Boolean(ref);
+    portEl.disabled = Boolean(ref);
     const row = createRow([
       createInput(item.name || "", (v) => {
         currentConfig.communications[idx].name = v;
@@ -922,8 +1010,18 @@ function renderCommunications() {
       createSelect([{ value: "opcua", label: "opcua" }], item.type || "opcua", (v) => {
         currentConfig.communications[idx].type = v;
       }),
-      createInput(item.host || "", (v) => (currentConfig.communications[idx].host = v)),
-      createInput(item.port || 4840, (v) => (currentConfig.communications[idx].port = Number(v) || 4840), "number"),
+      createSelect(getCentralOpcuaOptions(ref), ref, (v) => {
+        const nextRef = String(v || "").trim();
+        if (nextRef) {
+          currentConfig.communications[idx].endpoint_ref = nextRef;
+        } else {
+          delete currentConfig.communications[idx].endpoint_ref;
+        }
+        hostEl.disabled = Boolean(nextRef);
+        portEl.disabled = Boolean(nextRef);
+      }),
+      hostEl,
+      portEl,
       createRemoveButton(() => {
         currentConfig.communications.splice(idx, 1);
         rerender();
@@ -934,7 +1032,11 @@ function renderCommunications() {
   const add = document.createElement("button");
   add.textContent = "新增通信";
   add.addEventListener("click", () => {
-    currentConfig.communications.push({ name: "", type: "opcua", host: "127.0.0.1", port: 4840 });
+    const nextItem = { name: "", type: "opcua", host: "127.0.0.1", port: 4840 };
+    if (centralOpcuaData.default_endpoint) {
+      nextItem.endpoint_ref = centralOpcuaData.default_endpoint;
+    }
+    currentConfig.communications.push(nextItem);
     renderCommunications();
     renderConnections();
   });
@@ -1687,14 +1789,16 @@ async function deleteCurrentFile() {
 }
 
 async function connectOpcua() {
-  const host = hostInput.value.trim();
-  const port = Number(portInput.value);
+  const endpointRef = centralEndpointSelect ? String(centralEndpointSelect.value || "").trim() : "";
+  const body = endpointRef
+    ? { endpoint_ref: endpointRef }
+    : { host: hostInput.value.trim(), port: Number(portInput.value) };
   const data = await api("/api/opcua/connect", {
     method: "POST",
-    body: JSON.stringify({ host, port }),
+    body: JSON.stringify(body),
   });
-  statusEl.textContent = `已连接: ${data.server_url}`;
-  setResult("OPC UA 连接成功");
+  statusEl.textContent = SdI18n.t('collector.opcua.connected', { url: data.server_url });
+  setResult(SdI18n.t('collector.opcua.connectSuccess'));
 }
 
 async function disconnectOpcua() {
@@ -1950,9 +2054,17 @@ document.getElementById("btn-disconnect").addEventListener("click", () => {
 document.getElementById("btn-browse").addEventListener("click", () => {
   browseOpcua().catch((error) => setResult(error.message));
 });
+if (centralEndpointSelect) {
+  centralEndpointSelect.addEventListener("change", () => {
+    syncBrowserCentralInputState();
+    savePageState();
+  });
+}
 
 bindTabs();
 loadPageState();
+renderBrowserCentralSelect();
 rerender();
+loadCentralOpcuaEndpoints().catch(() => {});
 refreshFileList().catch((error) => setResult(error.message));
 window.addEventListener("beforeunload", savePageState);

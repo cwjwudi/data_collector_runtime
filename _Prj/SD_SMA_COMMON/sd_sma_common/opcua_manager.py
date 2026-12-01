@@ -225,6 +225,18 @@ class OpcUaConfigStore:
         self._write_raw(store_data)
         return True
 
+    def set_default_endpoint(self, name: str) -> str:
+        ep_name = str(name or "").strip()
+        if not ep_name:
+            raise ValueError("OPC UA 端点名称不能为空")
+        store_data = self.load_raw()
+        endpoints: dict[str, dict[str, Any]] = store_data["endpoints"]
+        if ep_name not in endpoints:
+            raise KeyError(f"OPC UA 端点不存在: {ep_name}")
+        store_data["default_endpoint"] = ep_name
+        self._write_raw(store_data)
+        return ep_name
+
     def _to_public_entry(self, name: str, stored: Mapping[str, Any]) -> dict[str, Any]:
         return {
             "name": name,

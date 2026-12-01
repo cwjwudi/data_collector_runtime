@@ -367,7 +367,135 @@ def check_service_integrations() -> None:
             local_settings = qw_store.get_opcua_settings()
             assert local_settings["endpoint_url"] == "opc.tcp://192.168.1.99:4840/"
             assert local_settings["username"] == "local_u"
+
+            # Explicit endpoint_ref overrides local URL and round-trips cleanly
+            pub_ref = qw_store.save_opcua_settings({"endpoint_ref": "plc_main", "endpoint_url": ""})
+            assert pub_ref.get("endpoint_ref") == "plc_main"
+            resolved_ref = qw_store.get_opcua_settings()
+            assert resolved_ref["endpoint_url"] == "opc.tcp://192.168.88.10:4840/"
+            assert resolved_ref["username"] == "central_user"
+            assert resolved_ref["password"] == "central_pwd"
+
+            # Store set_default_endpoint switches default and rejects unknown name
+            store.save_endpoint("plc_secondary", {"endpoint_url": "192.168.88.20:4840"})
+            assert store.set_default_endpoint("plc_secondary") == "plc_secondary"
+            assert store.list_public_endpoints()["default_endpoint"] == "plc_secondary"
+            try:
+                store.set_default_endpoint("missing_ep")
+                raise AssertionError("expected KeyError for missing endpoint")
+            except KeyError:
+                pass
     finally:
+        _restore_env(saved)
+
+
+def check_web_endpoint_ref_apis() -> None:
+    from fastapi.testclient import TestClient
+    from sd_sma_common.opcua_manager import default_connection_manager
+
+    saved = _clear_opcua_env()
+    prev_factory = default_connection_manager._client_factory
+    try:
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            central_path = tmp_path / "config" / "opcua.json"
+            store = OpcUaConfigStore(central_path)
+            store.save_endpoint(
+                "plc_main",
+                {
+                    "endpoint_url": "192.168.88.10:4840",
+                    "username": "central_user",
+                    "password": "central_pwd",
+                    "namespace": 6,
+                },
+                set_default=True,
+            )
+            os.environ["SD_SMA_DATA_ROOT"] = str(tmp_path)
+            os.environ[ENV_OPCUA_CONFIG] = str(central_path)
+            os.environ["SD_SMA_QUERY_WEB_CONFIG_DIR"] = str(tmp_path / "query_web")
+            os.environ["SD_SMA_COLLECTOR_CONFIG_DIR"] = str(tmp_path / "collector")
+            os.environ["SD_SMA_SESSION_SECRET"] = "test-session-secret-for-opcua-check"
+            default_connection_manager._client_factory = FakeAsyncuaClient
+
+            # Query Web endpoints with isolated config_store
+            import app.main as qw_main
+            from app.config_manager import UnifiedConfigStore
+            from app import opcua_client as qw_opcua
+
+            orig_qw_store = qw_main.config_store
+            qw_main.config_store = UnifiedConfigStore(tmp_path / "query_web")
+            try:
+                qw_client = TestClient(qw_main.app)
+                ce = qw_client.get("/api/config/opcua/central-endpoints")
+                assert ce.status_code == 200
+                assert ce.json()["default_endpoint"] == "plc_main"
+                assert "password" not in ce.json()["endpoints"]["plc_main"]
+
+                # Acquire a pooled session, then save endpoint_ref and confirm pool is closed.
+                asyncio.run(default_connection_manager.acquire("192.168.88.10:4840", "central_user", "central_pwd"))
+                assert qw_opcua.is_connected() is True
+                saved_resp = qw_client.post(
+                    "/api/config/opcua",
+                    json={"endpoint_ref": "plc_main", "heartbeat_node": "ns=6;s=::DataRev:uiHeartBeat"},
+                )
+                assert saved_resp.status_code == 200
+                assert saved_resp.json().get("endpoint_ref") == "plc_main"
+                assert qw_opcua.is_connected() is False
+
+                # test_only + /api/opcua/check + /api/config/opcua/browse via endpoint_ref
+                test_resp = qw_client.post(
+                    "/api/config/opcua",
+                    json={"endpoint_ref": "plc_main", "test_only": True},
+                )
+                assert test_resp.status_code == 200 and test_resp.json()["ok"] is True
+
+                chk_resp = qw_client.post("/api/opcua/check", json={"endpoint_ref": "plc_main"})
+                assert chk_resp.status_code == 200 and chk_resp.json()["ok"] is True
+
+                br_resp = qw_client.post("/api/config/opcua/browse", json={"endpoint_ref": "plc_main", "node_id": ""})
+                assert br_resp.status_code == 200
+                assert len(br_resp.json()["items"]) == 1
+                assert br_resp.json()["items"][0]["display_name"] == "EC"
+
+                missing_resp = qw_client.post("/api/opcua/check", json={"endpoint_ref": "no_such_ep"})
+                assert missing_resp.status_code == 400
+            finally:
+                qw_main.config_store = orig_qw_store
+
+            # Collector central-endpoints route and communications endpoint_ref persistence
+            import web_config.main as col_main
+            from web_config.config_manager import CollectorConfigManager
+
+            orig_col_cfg = col_main.cfg
+            col_main.cfg = CollectorConfigManager(tmp_path / "collector")
+            try:
+                col_client = TestClient(col_main.app)
+                col_ce = col_client.get("/api/opcua/central-endpoints")
+                assert col_ce.status_code == 200
+                assert col_ce.json()["default_endpoint"] == "plc_main"
+                assert "password" not in col_ce.json()["endpoints"]["plc_main"]
+
+                payload = {
+                    "communications": [{"name": "PLC_1", "type": "opcua", "endpoint_ref": "plc_main", "host": "127.0.0.1", "port": 4840}],
+                    "connections": [],
+                    "points": [],
+                    "groups": [],
+                    "database": {"type": "sqlite", "name": "test.db", "data_groups": []},
+                }
+                wr = col_client.post("/api/config/write", json={"filename": "central_test.json", "payload": payload})
+                assert wr.status_code == 200
+                loaded = col_client.get("/api/config/file", params={"filename": "central_test.json"})
+                assert loaded.status_code == 200
+                assert loaded.json()["payload"]["communications"][0]["endpoint_ref"] == "plc_main"
+            finally:
+                col_main.cfg = orig_col_cfg
+    finally:
+        default_connection_manager._client_factory = prev_factory
+        default_connection_manager.reset_for_tests()
+        os.environ.pop("SD_SMA_DATA_ROOT", None)
+        os.environ.pop("SD_SMA_QUERY_WEB_CONFIG_DIR", None)
+        os.environ.pop("SD_SMA_COLLECTOR_CONFIG_DIR", None)
+        os.environ.pop("SD_SMA_SESSION_SECRET", None)
         _restore_env(saved)
 
 
@@ -376,6 +504,7 @@ def main() -> None:
     check_config_store_and_precedence()
     asyncio.run(_check_connection_manager_async())
     check_service_integrations()
+    check_web_endpoint_ref_apis()
     print("opcua_manager_check: all assertions passed")
 
 

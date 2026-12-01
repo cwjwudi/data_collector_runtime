@@ -69,6 +69,10 @@ dialog::backdrop { background: #102235aa; }
 .choice input { width: 28px; height: 28px; margin: 0; flex: 0 0 auto; }
 .choice span { display: grid; gap: 4px; }
 .choice small { color: #587086; }
+.opcua-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.opcua-default-badge { padding: 3px 10px; border-radius: 999px; background: #d9f3e8; color: #08704a; font-size: 14px; font-weight: 700; }
+.checkbox-row { display: flex !important; align-items: center; gap: 10px; margin: 10px 0 !important; font-weight: 600; }
+.checkbox-row input { width: 24px !important; height: 24px; min-height: 24px; margin: 0 !important; flex: 0 0 auto; }
 #toast { position: fixed; right: 22px; bottom: 22px; background: #182f47; color: white; padding: 16px 22px; border-radius: 12px; transform: translateY(120px); transition: .2s; max-width: 520px; z-index: 10; }
 #toast.show { transform: translateY(0); }
 @media (max-width: 720px) {
