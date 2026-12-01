@@ -57,6 +57,8 @@ if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
 
 from sd_sma_common.opcua_manager import default_config_store as default_opcua_config_store
 from sd_sma_common.session_bridge import install_session_middleware
+from sd_sma_common.runtime_paths import resolve_data_root, runtime_path
+from sd_sma_common.database_settings import database_credentials_from_env
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
 
@@ -80,13 +82,10 @@ def _resolve_config_dir(env_name: str, default: Path) -> Path:
     if not raw:
         return default.resolve()
     value = raw.replace("${QUERY_WEB_ROOT}", str(BASE_DIR))
-    path = Path(os.path.expandvars(value))
-    if not path.is_absolute():
-        path = BASE_DIR / path
-    return path.resolve()
+    return runtime_path(value, service_root=BASE_DIR)
 
 
-CONFIG_DIR = _resolve_config_dir("SD_SMA_QUERY_WEB_CONFIG_DIR", BASE_DIR / "config")
+CONFIG_DIR = _resolve_config_dir("SD_SMA_QUERY_WEB_CONFIG_DIR", resolve_data_root() / "config/query_web")
 APP_SETTINGS_PATH = CONFIG_DIR / "app_settings.json"
 QUERY_VIEW_CONFIG_PATH = CONFIG_DIR / "query_view_config.json"
 PLUGIN_CONFIG_PATH = CONFIG_DIR / "plugins_config.json"
@@ -108,10 +107,7 @@ def _normalize_app_settings(data: dict[str, Any] | None) -> dict[str, Any]:
             "name": str(database.get("name", "") or ""),
             "host": str(database.get("host", "127.0.0.1") or "127.0.0.1"),
             "port": int(database.get("port", 3306) or 3306),
-            "username": str(database.get("username", "") or ""),
-            "password": str(database.get("password", "") or ""),
-            "password_configured": bool(database.get("password_configured", False)),
-            "clear_password": bool(database.get("clear_password", False)),
+            "launcher_managed": bool(database.get('launcher_managed')),
         },
         "query_limits": {
             "requests_per_minute": max(int(query_limits.get("requests_per_minute", 120) or 120), 0),
@@ -122,7 +118,9 @@ def _normalize_app_settings(data: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _load_app_settings() -> dict[str, Any]:
-    return _normalize_app_settings(config_store.get_app_settings())
+    settings = _normalize_app_settings(config_store.get_app_settings())
+    settings["database"].update(database_credentials_from_env())
+    return settings
 
 
 def _save_app_settings(data: dict[str, Any]) -> dict[str, Any]:
@@ -242,8 +240,8 @@ install_session_middleware(app, exempt=AUTH_EXEMPT_PATHS)
 
 def _raise_db_error(exc: Exception) -> None:
     detail = (
-        "数据库连接失败，请检查 "
-        "当前统一 config 中 app_settings.database 的 host/port/name/username/password 是否正确。"
+        "数据库连接失败。"
+        "请检查 Launcher 的数据库凭据和当前配置中的 host/port/name 是否正确。"
     )
     raise HTTPException(status_code=503, detail=f"{detail} 原因: {exc}") from exc
 
@@ -1235,6 +1233,20 @@ def check_database(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Database check failed: {exc}") from exc
 
 
+from sd_sma_common.database_control import require_database_controller, database_connection_status
+
+
+@app.get('/api/internal/database')
+def database_runtime(request: Request) -> dict:
+    require_database_controller(request)
+    result = database_connection_status(db.db_config)
+    try:
+        db.ping()
+    except Exception:
+        result['connected'] = False
+    return result
+
+
 @app.get("/api/config/app-settings")
 def get_app_settings() -> dict[str, Any]:
     return _normalize_app_settings(config_store.get_public_app_settings())
@@ -1831,9 +1843,9 @@ def set_group_baseline(payload: GroupBaselineUpdateRequest) -> dict[str, str]:
 
 
 @app.get("/api/config/query-conditions")
-def get_query_conditions(view_name: str) -> dict[str, Any]:
+def get_query_conditions(view_name: str, group: str) -> dict[str, Any]:
     try:
-        return cfg.describe_query_conditions(view_name)
+        return cfg.describe_query_conditions(view_name, group)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1860,9 +1872,9 @@ def save_query_conditions(payload: QueryConditionsUpdateRequest) -> dict[str, An
                     status_code=400,
                     detail=f"条件来源字段不存在于表 {source_table}: {source_field}",
                 )
-        saved = cfg.update_query_conditions(payload.view_name, conditions)
+        saved = cfg.update_query_conditions(payload.view_name, payload.group, conditions)
         _clear_plugin_snapshots()
-        return {"status": "saved", "view_name": payload.view_name, "conditions": saved}
+        return {"status": "saved", "view_name": payload.view_name, "group": payload.group, "conditions": saved}
     except HTTPException:
         raise
     except ValueError as exc:

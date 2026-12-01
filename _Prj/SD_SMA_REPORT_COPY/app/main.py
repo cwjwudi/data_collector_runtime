@@ -20,13 +20,15 @@ from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PACKAGE_ROOT = BASE_DIR.parent.parent
-DATA_ROOT = Path(os.path.expandvars(os.getenv("SD_SMA_DATA_ROOT", str(PACKAGE_ROOT)))).resolve()
 COMMON_ROOT = BASE_DIR.parent / "SD_SMA_COMMON"
 if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
 from sd_sma_common import FilesystemBrowser, FilesystemBrowserError
 from sd_sma_common.session_bridge import install_session_middleware
+from sd_sma_common.runtime_paths import resolve_data_root, runtime_path
+
+DATA_ROOT = resolve_data_root()
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
 
@@ -34,14 +36,11 @@ AUTH_EXEMPT_PATHS = {"/api/health"}
 def _resolve_config_dir() -> Path:
     raw = os.getenv("SD_SMA_REPORT_COPY_CONFIG_DIR")
     if not raw:
-        return (BASE_DIR / "config").resolve()
+        return resolve_data_root() / "config/report_copy"
     value = raw.replace("${REPORT_COPY_ROOT}", str(BASE_DIR))
     value = value.replace("${PACKAGE_ROOT}", str(PACKAGE_ROOT))
     value = value.replace("${DATA_ROOT}", str(DATA_ROOT))
-    path = Path(os.path.expandvars(value))
-    if not path.is_absolute():
-        path = PACKAGE_ROOT / path
-    return path.resolve()
+    return runtime_path(value, service_root=BASE_DIR)
 
 
 CONFIG_DIR = _resolve_config_dir()
@@ -146,7 +145,7 @@ def public_config(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     cfg = cfg or load_config()
     source = expand_path(str(cfg["report_source_dir"]))
     configured_log_dir = os.getenv("SD_SMA_LOG_DIR", "").strip() or str(cfg["log_dir"])
-    log_dir = expand_path(configured_log_dir, default_base=DATA_ROOT)
+    log_dir = runtime_path(configured_log_dir, service_root=BASE_DIR)
     data = dict(cfg)
     data["report_source_dir_resolved"] = str(source)
     data["report_source_exists"] = source.is_dir()
@@ -161,7 +160,7 @@ def report_root() -> Path:
 def log_dir() -> Path:
     cfg = load_config()
     configured = os.getenv("SD_SMA_LOG_DIR", "").strip() or str(cfg["log_dir"])
-    path = expand_path(configured, default_base=DATA_ROOT)
+    path = runtime_path(configured, service_root=BASE_DIR)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -214,7 +213,8 @@ def resolve_report_folder(value: str) -> Path:
 def collect_selected_reports(req: CopyRequest) -> list[tuple[str, Path]]:
     """Resolve files and recursively expand selected folders, removing overlaps."""
     root = report_root().resolve()
-    allowed = set(normalize_extensions(load_config()["allowed_extensions"]))
+    cfg = load_config()
+    allowed = set(normalize_extensions(cfg["allowed_extensions"]))
     selected: dict[Path, tuple[str, Path]] = {}
 
     def add_file(src: Path) -> None:
@@ -233,7 +233,8 @@ def collect_selected_reports(req: CopyRequest) -> list[tuple[str, Path]]:
         add_file(resolve_report_file(rel))
     for rel in req.folders:
         folder = resolve_report_folder(rel)
-        for item in folder.rglob("*"):
+        iterator = folder.rglob("*") if cfg['copy_subdirectories'] else folder.glob("*")
+        for item in iterator:
             if item.is_file() and item.suffix.lower() in allowed:
                 add_file(item)
 
@@ -488,19 +489,21 @@ def start_job(title: str, target, *args: Any) -> dict[str, Any]:
 def copy_file_chunked(src: Path, dest: Path, job_id: str, copied_bytes: int, total_bytes: int) -> int:
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + f".{job_id[:8]}.tmp")
-    with src.open("rb") as source, tmp.open("wb") as target:
-        while True:
-            chunk = source.read(1024 * 1024)
-            if not chunk:
-                break
-            target.write(chunk)
-            copied_bytes += len(chunk)
-            progress = int((copied_bytes / max(total_bytes, 1)) * 100)
-            update_job(job_id, progress=max(1, min(99, progress)), phase=f"copying {src.name}")
-    if tmp.stat().st_size != src.stat().st_size:
+    try:
+        with src.open("rb") as source, tmp.open("wb") as target:
+            while True:
+                chunk = source.read(1024 * 1024)
+                if not chunk:
+                    break
+                target.write(chunk)
+                copied_bytes += len(chunk)
+                progress = int((copied_bytes / max(total_bytes, 1)) * 100)
+                update_job(job_id, progress=max(1, min(99, progress)), phase=f"copying {src.name}")
+        if tmp.stat().st_size != src.stat().st_size:
+            raise RuntimeError(f"复制校验失败: {src.name}")
+        tmp.replace(dest)
+    finally:
         tmp.unlink(missing_ok=True)
-        raise RuntimeError(f"复制校验失败: {src.name}")
-    tmp.replace(dest)
     return copied_bytes
 
 

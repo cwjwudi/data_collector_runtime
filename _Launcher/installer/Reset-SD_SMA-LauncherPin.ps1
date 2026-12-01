@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 
-$securityFile = Join-Path $env:ProgramData "SmartData\SD SMA\secrets\launcher_security.json"
+$securityFile = Join-Path $env:ProgramData "SmartData\secrets\launcher_security.json"
 if (-not (Test-Path -LiteralPath $securityFile)) {
     Write-Host "Launcher PIN is not configured."
     exit 0

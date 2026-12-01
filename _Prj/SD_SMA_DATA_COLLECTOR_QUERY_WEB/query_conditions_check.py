@@ -3,7 +3,12 @@
 运行: python query_conditions_check.py
 """
 
-from app.config_manager import ConfigManager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from app.config_manager import ConfigManager, UnifiedConfigStore
+from app.models import QueryConditionsUpdateRequest
+from pydantic import ValidationError
 
 
 def _view(**extra):
@@ -57,6 +62,34 @@ def _check_prune() -> None:
 
 def main() -> None:
     _check_prune()
+    with TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        manager = ConfigManager(UnifiedConfigStore(directory))
+        config = manager.get_query_view_config()
+        config['views']['table']['per_group'] = {'Data_Main': {'batch_field': 'BatchCode'}, 'Other': {}}
+        manager.save_query_view_config(config)
+        condition = dict(name='批次号', source_table='dict_BatchCode', source_field='value', bind_field='BatchCode')
+        manager.update_query_conditions('table', 'Data_Main', [condition])
+        reloaded = ConfigManager(UnifiedConfigStore(directory))
+        assert reloaded.describe_query_conditions('table', 'Data_Main')['conditions'] == [condition]
+        assert reloaded.resolve_query_conditions('table', 'Data_Main', source_tables=[]) == [condition]
+        assert not reloaded.describe_query_conditions('table', 'Other')['conditions']
+        reloaded.update_query_conditions('table', 'Data_Main', [])
+        assert not ConfigManager(UnifiedConfigStore(directory)).describe_query_conditions('table', 'Data_Main')['conditions']
+        before = (directory / 'default.json').read_bytes()
+        try:
+            reloaded.update_query_conditions('table', 'missing', [condition])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('Missing group accepted')
+        assert (directory / 'default.json').read_bytes() == before
+        try:
+            QueryConditionsUpdateRequest(view_name='table', conditions=[condition])
+        except ValidationError:
+            pass
+        else:
+            raise AssertionError('View-only conditions accepted')
     legacy = ConfigManager.conditions_from_view(_view(), "Data_Main")
     assert legacy == [
         {

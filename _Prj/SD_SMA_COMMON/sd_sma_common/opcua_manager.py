@@ -20,6 +20,7 @@ from sd_sma_common.password_store import (
     prepare_password_mapping,
     resolve_password,
 )
+from sd_sma_common.runtime_paths import resolve_data_root
 
 logger = logging.getLogger(__name__)
 
@@ -72,12 +73,11 @@ def resolve_opcua_config_path(data_root: Path | None = None) -> Path:
     """Locate centralized config/opcua.json under SD_SMA_DATA_ROOT or repository root."""
     explicit = (os.getenv(ENV_OPCUA_CONFIG) or "").strip()
     if explicit:
-        return Path(explicit)
+        return Path(os.path.expandvars(explicit))
     if data_root is not None:
         return Path(data_root) / "config" / "opcua.json"
-    env_root = (os.getenv("SD_SMA_DATA_ROOT") or "").strip()
-    if env_root:
-        return Path(env_root) / "config" / "opcua.json"
+    if (os.getenv("SD_SMA_DATA_ROOT") or "").strip():
+        return resolve_data_root() / "config" / "opcua.json"
     cwd_candidate = Path("config") / "opcua.json"
     if cwd_candidate.exists():
         return cwd_candidate

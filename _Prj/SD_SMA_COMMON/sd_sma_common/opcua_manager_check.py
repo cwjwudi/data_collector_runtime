@@ -336,13 +336,59 @@ def check_service_integrations() -> None:
             assert comms["legacy_comm"].server_url == "opc.tcp://192.168.50.233:4840"
             assert comms["legacy_comm"].username == ""
 
-            # CollectorConfigManager masks/preserves communication password
+            # CollectorConfigManager masks/preserves communication password while stripping DB credentials
             col_mgr = CollectorConfigManager(tmp_path / "collector")
             sanitized, _ = col_mgr.sanitize_for_ui(
                 {"communications": [{"name": "c1", "type": "opcua", "host": "127.0.0.1", "port": 4840, "password": "pw"}]}
             )
             assert sanitized["communications"][0]["password"] == ""
             assert sanitized["communications"][0]["password_configured"] is True
+
+            col_payload = {
+                "communications": [
+                    {"name": "central_comm", "type": "opcua", "host": "127.0.0.1", "port": 4840, "endpoint_ref": "plc_main"},
+                    {"name": "local_comm", "type": "opcua", "host": "192.168.50.233", "port": 4840, "username": "u1", "password": "pw1"},
+                ],
+                "connections": [],
+                "points": [],
+                "groups": [],
+                "database": {"type": "sqlite", "name": "test.db", "username": "root", "password": "secret", "data_groups": []},
+                "logging": col_mgr.default_payload()["logging"],
+                "persistent_queue": col_mgr.default_payload()["persistent_queue"],
+            }
+            saved_file = col_mgr.write_collector_config(col_payload, "roundtrip.json")
+            # Re-save with blank communication password: must preserve existing comm password and strip DB credentials.
+            col_payload["communications"][1]["password"] = ""
+            col_mgr.write_collector_config(col_payload, "roundtrip.json")
+            raw_saved = col_mgr._load_json(saved_file)
+            assert "username" not in raw_saved["database"] and "password" not in raw_saved["database"]
+            loaded_cfg = ConfigLoader.load_from_file(str(saved_file))
+            loaded_comms = {c.name: c for c in loaded_cfg.communications}
+            assert loaded_comms["central_comm"].server_url == "opc.tcp://192.168.88.10:4840/"
+            assert loaded_comms["central_comm"].password == "central_pwd"
+            assert loaded_comms["local_comm"].password == "pw1"
+
+            # resolve_opcua_config_path expands env vars in SD_SMA_DATA_ROOT consistently with runtime_paths
+            from sd_sma_common.opcua_manager import resolve_opcua_config_path
+
+            prev_cfg = os.environ.pop(ENV_OPCUA_CONFIG, None)
+            prev_root = os.environ.get("SD_SMA_DATA_ROOT")
+            prev_var = os.environ.get("SD_SMA_OPCUA_TEST_ROOT")
+            try:
+                os.environ["SD_SMA_OPCUA_TEST_ROOT"] = str(tmp_path)
+                os.environ["SD_SMA_DATA_ROOT"] = "%SD_SMA_OPCUA_TEST_ROOT%" if os.name == "nt" else "$SD_SMA_OPCUA_TEST_ROOT"
+                assert resolve_opcua_config_path() == (tmp_path / "config" / "opcua.json").resolve()
+            finally:
+                if prev_cfg is not None:
+                    os.environ[ENV_OPCUA_CONFIG] = prev_cfg
+                if prev_root is None:
+                    os.environ.pop("SD_SMA_DATA_ROOT", None)
+                else:
+                    os.environ["SD_SMA_DATA_ROOT"] = prev_root
+                if prev_var is None:
+                    os.environ.pop("SD_SMA_OPCUA_TEST_ROOT", None)
+                else:
+                    os.environ["SD_SMA_OPCUA_TEST_ROOT"] = prev_var
 
             # OpcUaBrowserService connects via endpoint_ref using injected FakeAsyncuaClient
             browser = OpcUaBrowserService(client_factory=FakeAsyncuaClient)
