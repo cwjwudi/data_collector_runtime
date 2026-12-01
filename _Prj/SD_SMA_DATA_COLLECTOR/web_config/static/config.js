@@ -1,3 +1,4 @@
+const centralEndpointSelect = document.getElementById("opcua-central-select");
 const hostInput = document.getElementById("opcua-host");
 const portInput = document.getElementById("opcua-port");
 const statusEl = document.getElementById("opcua-status");
@@ -18,6 +19,8 @@ const confirmModalConfirm = document.getElementById("confirm-modal-confirm");
 
 let currentConfig = createDefaultConfig();
 let currentFilename = "";
+let centralOpcuaData = { default_endpoint: "", endpoints: {} };
+let selectedBrowserEndpointRef = "";
 let multiSelectModal = null;
 let groupConfigModal = null;
 const PAGE_STATE_KEY = "sd_sma_collector_web_state_v1";
@@ -77,8 +80,6 @@ function createDefaultConfig() {
       name: "",
       host: "127.0.0.1",
       port: 3306,
-      username: "",
-      password: "",
       auto_create: false,
       data_groups: [],
     },
@@ -114,6 +115,9 @@ function normalizeConfig(payload) {
   next.points = Array.isArray(next.points) ? next.points : [];
   next.groups = Array.isArray(next.groups) ? next.groups : [];
   next.database = typeof next.database === "object" && next.database ? { ...base.database, ...next.database } : { ...base.database };
+  for (const key of ["username", "password", "password_enc", "password_configured", "clear_password"]) {
+    delete next.database[key];
+  }
   next.logging = typeof next.logging === "object" && next.logging ? { ...base.logging, ...next.logging } : { ...base.logging };
   next.persistent_queue = typeof next.persistent_queue === "object" && next.persistent_queue
     ? { ...base.persistent_queue, ...next.persistent_queue }
@@ -124,15 +128,20 @@ function normalizeConfig(payload) {
 function savePageState() {
   const activeTab = document.querySelector(".tab-btn.active")?.dataset?.tab || "communications";
   const persistedConfig = JSON.parse(JSON.stringify(currentConfig));
-  if (persistedConfig.database && typeof persistedConfig.database === "object") {
-    persistedConfig.database.password = "";
-    persistedConfig.database.clear_password = false;
-    delete persistedConfig.database.password_enc;
+  if (Array.isArray(persistedConfig.communications)) {
+    for (const comm of persistedConfig.communications) {
+      if (comm && typeof comm === "object") {
+        if ("password" in comm) comm.password = "";
+        delete comm.password_enc;
+        delete comm.clear_password;
+      }
+    }
   }
   const state = {
     currentConfig: persistedConfig,
     currentFilename,
     activeTab,
+    opcuaEndpointRef: centralEndpointSelect ? centralEndpointSelect.value || "" : selectedBrowserEndpointRef,
     opcuaHost: hostInput.value || "",
     opcuaPort: portInput.value || "",
     browseNodeId: browseNodeInput.value || "",
@@ -154,12 +163,12 @@ function loadPageState() {
     if (parsed && typeof parsed === "object") {
       if (parsed.currentConfig) {
         currentConfig = normalizeConfig(parsed.currentConfig);
-        currentConfig.database.password = "";
-        currentConfig.database.clear_password = false;
-        delete currentConfig.database.password_enc;
       }
       if (typeof parsed.currentFilename === "string") {
         currentFilename = parsed.currentFilename;
+      }
+      if (typeof parsed.opcuaEndpointRef === "string") {
+        selectedBrowserEndpointRef = parsed.opcuaEndpointRef;
       }
       if (typeof parsed.opcuaHost === "string") {
         hostInput.value = parsed.opcuaHost;
@@ -909,11 +918,83 @@ function getGroupNameOptions() {
     .map((name) => ({ value: name, label: name }));
 }
 
+function getCentralOpcuaOptions(currentRef = "") {
+  const ref = String(currentRef || "").trim();
+  const endpoints = centralOpcuaData.endpoints || {};
+  const defaultName = centralOpcuaData.default_endpoint || "";
+  const options = [{ value: "", label: SdI18n.t('collector.opcua.customOption') }];
+  for (const [name, info] of Object.entries(endpoints)) {
+    const url = info && info.endpoint_url ? info.endpoint_url : "";
+    const tag = name === defaultName ? ` [${SdI18n.t('collector.opcua.defaultTag')}]` : "";
+    options.push({
+      value: name,
+      label: url ? `${name}${tag} (${url})` : `${name}${tag}`,
+    });
+  }
+  if (ref && !Object.prototype.hasOwnProperty.call(endpoints, ref)) {
+    options.push({
+      value: ref,
+      label: SdI18n.t('collector.opcua.missingEndpoint', { name: ref }),
+    });
+  }
+  return options;
+}
+
+function syncBrowserCentralInputState() {
+  const ref = centralEndpointSelect ? String(centralEndpointSelect.value || "").trim() : "";
+  selectedBrowserEndpointRef = ref;
+  const isCentral = Boolean(ref);
+  hostInput.disabled = isCentral;
+  portInput.disabled = isCentral;
+}
+
+function renderBrowserCentralSelect() {
+  if (!centralEndpointSelect) {
+    return;
+  }
+  const options = getCentralOpcuaOptions(selectedBrowserEndpointRef);
+  centralEndpointSelect.innerHTML = "";
+  for (const opt of options) {
+    const el = document.createElement("option");
+    el.value = opt.value;
+    el.textContent = opt.label;
+    centralEndpointSelect.appendChild(el);
+  }
+  centralEndpointSelect.value = selectedBrowserEndpointRef || "";
+  syncBrowserCentralInputState();
+}
+
+async function loadCentralOpcuaEndpoints() {
+  const data = await api("/api/opcua/central-endpoints");
+  centralOpcuaData = {
+    default_endpoint: String((data && data.default_endpoint) || ""),
+    endpoints: data && data.endpoints && typeof data.endpoints === "object" ? data.endpoints : {},
+  };
+  renderBrowserCentralSelect();
+  renderCommunications();
+}
+
 function renderCommunications() {
   const panel = document.getElementById("tab-communications");
   panel.innerHTML = "";
-  appendHeaders(panel, ["名称(name)", "类型(type)", "主机(host)", "端口(port)", "操作"]);
+  appendHeaders(panel, [
+    "名称(name)",
+    "类型(type)",
+    SdI18n.t('collector.opcua.colCentralEndpoint'),
+    "主机(host)",
+    "端口(port)",
+    "操作",
+  ]);
   currentConfig.communications.forEach((item, idx) => {
+    const ref = String(item.endpoint_ref || "").trim();
+    const hostEl = createInput(item.host || "", (v) => (currentConfig.communications[idx].host = v));
+    const portEl = createInput(
+      item.port || 4840,
+      (v) => (currentConfig.communications[idx].port = Number(v) || 4840),
+      "number",
+    );
+    hostEl.disabled = Boolean(ref);
+    portEl.disabled = Boolean(ref);
     const row = createRow([
       createInput(item.name || "", (v) => {
         currentConfig.communications[idx].name = v;
@@ -922,8 +1003,18 @@ function renderCommunications() {
       createSelect([{ value: "opcua", label: "opcua" }], item.type || "opcua", (v) => {
         currentConfig.communications[idx].type = v;
       }),
-      createInput(item.host || "", (v) => (currentConfig.communications[idx].host = v)),
-      createInput(item.port || 4840, (v) => (currentConfig.communications[idx].port = Number(v) || 4840), "number"),
+      createSelect(getCentralOpcuaOptions(ref), ref, (v) => {
+        const nextRef = String(v || "").trim();
+        if (nextRef) {
+          currentConfig.communications[idx].endpoint_ref = nextRef;
+        } else {
+          delete currentConfig.communications[idx].endpoint_ref;
+        }
+        hostEl.disabled = Boolean(nextRef);
+        portEl.disabled = Boolean(nextRef);
+      }),
+      hostEl,
+      portEl,
       createRemoveButton(() => {
         currentConfig.communications.splice(idx, 1);
         rerender();
@@ -934,7 +1025,11 @@ function renderCommunications() {
   const add = document.createElement("button");
   add.textContent = "新增通信";
   add.addEventListener("click", () => {
-    currentConfig.communications.push({ name: "", type: "opcua", host: "127.0.0.1", port: 4840 });
+    const nextItem = { name: "", type: "opcua", host: "127.0.0.1", port: 4840 };
+    if (centralOpcuaData.default_endpoint) {
+      nextItem.endpoint_ref = centralOpcuaData.default_endpoint;
+    }
+    currentConfig.communications.push(nextItem);
     renderCommunications();
     renderConnections();
   });
@@ -1354,72 +1449,18 @@ function renderDatabase() {
   const db = currentConfig.database;
   const groupOptions = getGroupNameOptions();
   panel.innerHTML = "";
-  appendHeaders(panel, ["数据库类型", "数据库名", "主机", "端口"]);
+  const managedHint = document.createElement("p");
+  managedHint.className = "hint";
+  managedHint.textContent = SdI18n.t('common.database.managedHint');
+  panel.appendChild(managedHint);
+  appendHeaders(panel, [SdI18n.t('collector.database.dataGroups')]);
   panel.appendChild(
     createRow([
-      createSelect(
-        [
-          { value: "mysql", label: "mysql" },
-          { value: "sqlite", label: "sqlite" },
-        ],
-        db.type || "mysql",
-        (v) => (db.type = v)
-      ),
-      createInput(db.name || "", (v) => (db.name = v)),
-      createInput(db.host || "127.0.0.1", (v) => (db.host = v)),
-      createInput(db.port || 3306, (v) => (db.port = Number(v) || 3306), "number"),
-    ])
-  );
-  appendHeaders(panel, ["用户名", SdI18n.t('common.password.label'), "数据组(data_groups)"]);
-  const passwordCell = document.createElement("div");
-  passwordCell.className = "password-field";
-  const passwordInput = createInput("", (v) => {
-    db.password = v;
-    if (v) db.clear_password = false;
-  }, "password");
-  passwordInput.autocomplete = "new-password";
-  passwordInput.placeholder = db.password_configured ? "已配置；留空保持不变" : "输入数据库密码";
-  passwordCell.appendChild(passwordInput);
-  const clearLabel = document.createElement("label");
-  clearLabel.className = "inline-checkbox";
-  const clearInput = createCheckbox(!!db.clear_password, (checked) => {
-    db.clear_password = checked;
-    if (checked) {
-      db.password = "";
-      passwordInput.value = "";
-    }
-  });
-  clearLabel.append(clearInput, document.createTextNode(" 清除已保存密码"));
-  passwordCell.appendChild(clearLabel);
-  panel.appendChild(
-    createRow([
-      createInput(db.username || "", (v) => (db.username = v)),
-      passwordCell,
       createMultiSelect(groupOptions, db.data_groups || [], (values) => {
         db.data_groups = values;
       }),
     ])
   );
-
-  const autoCreateLabel = document.createElement("label");
-  autoCreateLabel.className = "database-auto-create";
-  autoCreateLabel.appendChild(
-    createCheckbox(db.auto_create === true, (checked) => {
-      db.auto_create = checked;
-      renderDatabase();
-    })
-  );
-  const autoCreateText = document.createElement("span");
-  autoCreateText.textContent = "自动创建数据库及数据表（仅 MySQL）";
-  autoCreateLabel.appendChild(autoCreateText);
-  panel.appendChild(createRow([autoCreateLabel]));
-
-  if (db.auto_create === true) {
-    const warning = document.createElement("div");
-    warning.className = "database-create-warning";
-    warning.textContent = "启用自动创建前，请确保数据库账号具备服务器 CREATE 权限；推荐使用 ROOT 账号完成数据库初始化。";
-    panel.appendChild(warning);
-  }
 
   const queue = currentConfig.persistent_queue;
   const queueTitle = document.createElement("h3");
@@ -1633,12 +1674,6 @@ async function saveCurrentFile() {
     method: "POST",
     body: JSON.stringify({ payload: currentConfig, filename }),
   });
-  const passwordWasEntered = Boolean(currentConfig.database.password);
-  const passwordWasCleared = Boolean(currentConfig.database.clear_password);
-  currentConfig.database.password_configured =
-    passwordWasCleared ? false : (passwordWasEntered || Boolean(currentConfig.database.password_configured));
-  currentConfig.database.password = "";
-  currentConfig.database.clear_password = false;
   currentFilename = filename;
   await refreshFileList();
   renderDatabase();
@@ -1687,14 +1722,16 @@ async function deleteCurrentFile() {
 }
 
 async function connectOpcua() {
-  const host = hostInput.value.trim();
-  const port = Number(portInput.value);
+  const endpointRef = centralEndpointSelect ? String(centralEndpointSelect.value || "").trim() : "";
+  const body = endpointRef
+    ? { endpoint_ref: endpointRef }
+    : { host: hostInput.value.trim(), port: Number(portInput.value) };
   const data = await api("/api/opcua/connect", {
     method: "POST",
-    body: JSON.stringify({ host, port }),
+    body: JSON.stringify(body),
   });
-  statusEl.textContent = `已连接: ${data.server_url}`;
-  setResult("OPC UA 连接成功");
+  statusEl.textContent = SdI18n.t('collector.opcua.connected', { url: data.server_url });
+  setResult(SdI18n.t('collector.opcua.connectSuccess'));
 }
 
 async function disconnectOpcua() {
@@ -1950,9 +1987,17 @@ document.getElementById("btn-disconnect").addEventListener("click", () => {
 document.getElementById("btn-browse").addEventListener("click", () => {
   browseOpcua().catch((error) => setResult(error.message));
 });
+if (centralEndpointSelect) {
+  centralEndpointSelect.addEventListener("change", () => {
+    syncBrowserCentralInputState();
+    savePageState();
+  });
+}
 
 bindTabs();
 loadPageState();
+renderBrowserCentralSelect();
 rerender();
+loadCentralOpcuaEndpoints().catch(() => {});
 refreshFileList().catch((error) => setResult(error.message));
 window.addEventListener("beforeunload", savePageState);

@@ -9,7 +9,10 @@ from typing import Any
 from urllib.parse import quote_plus
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, URL
+from pathlib import Path
+
+from sd_sma_common.runtime_paths import sqlite_name
 
 from .models import HistoryQueryRequest
 from .sql_writeback import render_bound_sql
@@ -227,7 +230,10 @@ def compile_history_query(
 class QueryDatabase:
     def __init__(self, db_config: dict[str, Any]):
         self.db_type = str(db_config.get("type", "mysql")).lower()
-        self.db_config = db_config
+        self.db_config = dict(db_config)
+        if self.db_type == 'sqlite':
+            self.db_config['name'] = sqlite_name(db_config.get('name') or 'query.db',
+                                                 service_root=Path(__file__).resolve().parents[1])
         self.engine = self._create_engine()
 
     def _create_engine(self) -> Engine:
@@ -241,7 +247,9 @@ class QueryDatabase:
                 f"/{self.db_config.get('name', '')}?charset=utf8mb4"
             )
         elif self.db_type == "sqlite":
-            conn_str = f"sqlite:///{self.db_config.get('name', 'query.db')}"
+            name = self.db_config['name']
+            conn_str = URL.create('sqlite', database=name) if name == ':memory:' else URL.create(
+                'sqlite', database=Path(name).as_uri(), query={'mode': 'ro', 'uri': 'true'})
         else:
             raise ValueError(f"Unsupported database type: {self.db_type}")
 

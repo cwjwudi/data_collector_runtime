@@ -54,7 +54,9 @@ class CommunicationManager:
                     server_url=comm.server_url,
                     max_retries=10000,
                     retry_delay=5.0,
-                    health_check_interval=30
+                    health_check_interval=30,
+                    username=comm.username,
+                    password=comm.password,
                 )
                 
                 self.clients[comm.name] = client

@@ -4,7 +4,8 @@
       "name": "PLC_TPS",
       "type": "opcua",
       "host": "127.0.0.1",
-      "port": 4840
+      "port": 4840,
+      "endpoint_ref": "arsim_cp1586"
     }
   ],
   "connections": [
@@ -788,13 +789,14 @@
   ],
   "database": {
     "type": "mysql",
-    "name": "sma_data_collector_fulltest",
+    "name": "wn_10",
     "host": "127.0.0.1",
     "port": 3306,
     "username": "root",
     "password": "123456",
     "auto_create": true,
     "data_groups": [
+      "Data_Recipe",
       "Data_Product",
       "Data_Alarm",
       "Data_Audit",

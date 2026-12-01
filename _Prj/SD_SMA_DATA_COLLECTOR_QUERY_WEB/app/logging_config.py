@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from sd_sma_common.runtime_paths import runtime_path
+
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 DEFAULT_MAX_MESSAGE_LEN = 500
@@ -37,7 +39,7 @@ def _resolve_log_dir() -> Path | None:
     raw = str(os.getenv("SD_SMA_LOG_DIR", "") or "").strip()
     if not raw:
         return None
-    path = Path(raw)
+    path = runtime_path(raw, service_root=Path(__file__).resolve().parents[1])
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError:

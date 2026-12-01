@@ -18,7 +18,10 @@ COMMON_ROOT = Path(__file__).resolve().parents[2] / "SD_SMA_COMMON"
 if str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
-from sd_sma_common.password_store import migrate_password_mapping, resolve_password
+from sd_sma_common.database_settings import database_credentials_from_env
+from sd_sma_common.opcua_manager import default_config_store, normalize_opcua_endpoint_url
+from sd_sma_common.password_store import resolve_password
+from sd_sma_common.runtime_paths import DEFAULT_OUTBOX
 
 
 class ConfigLoader:
@@ -43,13 +46,6 @@ class ConfigLoader:
             path = Path(file_path)
             with path.open('r', encoding='utf-8') as f:
                 config_data = json.load(f)
-            database, migrated = migrate_password_mapping(path.parent, config_data.get('database', {}))
-            if migrated:
-                config_data['database'] = database
-                tmp_path = path.with_name(f".{path.name}.secret-migration.tmp")
-                with tmp_path.open('w', encoding='utf-8') as f:
-                    json.dump(config_data, f, ensure_ascii=False, indent=2)
-                tmp_path.replace(path)
             return ConfigLoader._parse_config(config_data, config_dir=path.parent)
         except FileNotFoundError:
             raise FileNotFoundError(f"配置文件未找到: {file_path}")
@@ -181,12 +177,41 @@ class ConfigLoader:
         # 解析通信配置
         communications = []
         communications_data = config_data.get('communications', [])
+        opcua_store = default_config_store()
         for comm_data in communications_data:
+            endpoint_ref = str(comm_data.get('endpoint_ref') or '').strip() or None
+            raw_host = str(comm_data.get('host') or '').strip()
+            raw_port = int(comm_data.get('port', 4840) or 4840)
+            raw_url = normalize_opcua_endpoint_url(str(comm_data.get('endpoint_url') or ''))
+            username = str(comm_data.get('username') or '')
+            password = (
+                resolve_password(config_dir, comm_data, 'SD_SMA_OPCUA_PASSWORD')
+                if config_dir is not None and ('password' in comm_data or os.environ.get('SD_SMA_OPCUA_PASSWORD') is not None)
+                else str(comm_data.get('password') or '')
+            )
+            fallback_url = raw_url or (f"opc.tcp://{raw_host}:{raw_port}" if raw_host else "")
+            if endpoint_ref or not fallback_url:
+                resolved = opcua_store.resolve_endpoint(
+                    endpoint_ref,
+                    fallback_url=fallback_url or f"opc.tcp://127.0.0.1:{raw_port}",
+                    fallback_username=username,
+                    fallback_password=password,
+                )
+                endpoint_url = resolved.endpoint_url or None
+                username = resolved.username
+                password = resolved.password
+            else:
+                endpoint_url = raw_url or None
+
             comm = Communication(
                 name=comm_data['name'],
                 type=comm_data['type'],
-                host=comm_data.get('host', '127.0.0.1'),
-                port=comm_data.get('port', 4840)
+                host=raw_host or '127.0.0.1',
+                port=raw_port,
+                username=username,
+                password=password,
+                endpoint_ref=endpoint_ref,
+                endpoint_url=endpoint_url,
             )
             communications.append(comm)
         
@@ -222,18 +247,13 @@ class ConfigLoader:
             raise ValueError("database.auto_create 必须是布尔值")
                 
         database = DatabaseConfig(
-            type=db_data.get('type', 'sqlite'),
+            type=os.environ.get('SD_SMA_DB_ENGINE') or db_data.get('type', 'sqlite'),
             name=os.environ.get('SD_SMA_DB_DATABASE') or db_data.get('name', 'data.db'),
             host=os.environ.get('SD_SMA_DB_HOST') or db_data.get('host', '127.0.0.1'),
             port=int(os.environ.get('SD_SMA_DB_PORT') or db_data.get('port', 3306)),
-            username=os.environ.get('SD_SMA_DB_USERNAME') or db_data.get('username', ''),
-            # 环境变量优先；配置保存普通密码。
-            password=(
-                resolve_password(config_dir, db_data, 'SD_SMA_DB_PASSWORD')
-                if config_dir is not None
-                else (os.environ.get('SD_SMA_DB_PASSWORD') or str(db_data.get('password', '') or ''))
-            ),
-            auto_create=auto_create,
+            **database_credentials_from_env(),
+            # 中央管理在启动服务前准备或校验业务库，旧配置不能再触发采集器建库。
+            auto_create=auto_create and not os.getenv('SD_SMA_DB_CREDENTIAL_MANAGED'),
             data_groups=data_groups
         )
                 
@@ -251,7 +271,7 @@ class ConfigLoader:
         queue_data = config_data.get('persistent_queue', {})
         persistent_queue = PersistentQueueConfig(
             enabled=bool(queue_data.get('enabled', False)),
-            path=str(queue_data.get('path', 'runtime/queue/collector_outbox.db')),
+            path=str(queue_data.get('path') or DEFAULT_OUTBOX),
             synchronous=str(queue_data.get('synchronous', 'FULL')).upper(),
             busy_timeout_ms=int(queue_data.get('busy_timeout_ms', 5000)),
             lease_seconds=float(queue_data.get('lease_seconds', 60.0)),

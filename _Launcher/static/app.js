@@ -1,4 +1,4 @@
-const state={status:null,unlocked:false,pinMode:"undecided",credentials:[],assignments:{},currentPath:"",parentPath:"",selectedPath:"",previewToken:"",rootSignature:""};
+const state={status:null,unlocked:false,databaseAccess:false,pinMode:"undecided",credentials:[],assignments:{},opcuaEndpoints:{},opcuaDefault:"",currentPath:"",parentPath:"",selectedPath:"",previewToken:"",rootSignature:""};
 const $=id=>document.getElementById(id);
 
 async function api(url,options={}){
@@ -44,33 +44,160 @@ async function runServiceAction(service,action,label){
 
 function buildPinPad(){const pad=$("pinPad");for(const value of [1,2,3,4,5,6,7,8,9,"清除",0,"退格"]){const button=document.createElement("button");button.type="button";button.textContent=value;button.onclick=()=>{if(value==="清除")$("pinInput").value="";else if(value==="退格")$("pinInput").value=$("pinInput").value.slice(0,-1);else if($("pinInput").value.length<12)$("pinInput").value+=value;};pad.append(button);}}
 async function ensureAdmin(){
-  try{const session=await api("/api/launcher/auth/session");state.pinMode=session.pin_mode;if(session.unlocked){state.unlocked=true;updateLockButton();renderSecurityState();return true;}return await showPinDialog(session.pin_mode==="undecided");}catch(error){toast(error.message);return false;}
+  try{const session=await api("/api/launcher/auth/session");state.pinMode=session.pin_mode;state.databaseAccess=Boolean(session.database_access);if(session.unlocked){state.unlocked=true;updateLockButton();renderSecurityState();return true;}state.unlocked=false;clearManagedCredentials();return await showPinDialog(session.pin_mode==="undecided");}catch(error){toast(error.message);return false;}
 }
 function showPinDialog(setup){return new Promise(resolve=>{const dialog=$("pinDialog");let settled=false;const finish=value=>{if(settled)return;settled=true;resolve(value);};$("pinTitle").textContent=setup?"设置管理员 PIN":"管理员解锁";$("pinHelp").textContent=setup?"首次使用：可设置 6–12 位数字 PIN，或明确选择暂不启用":"输入管理员 PIN 以继续";$("pinInput").value="";$("pinError").textContent="";$("pinSkip").classList.toggle("hidden",!setup);dialog.dataset.setup=setup?"1":"0";dialog.onclose=()=>finish(dialog.returnValue==="success");dialog._finish=finish;dialog.showModal();});}
 function closePinDialog(result=false){const dialog=$("pinDialog");dialog.returnValue=result?"success":"cancel";if(dialog.open)dialog.close();dialog._finish?.(result);}
 $("pinCancel").onclick=()=>closePinDialog(false);
 $("pinDialog").addEventListener("click",event=>{if(event.target===$("pinDialog"))closePinDialog(false);});
 $("pinSkip").onclick=async()=>{const dialog=$("pinDialog");dialog.onclose=null;dialog.close();if(!await confirmAction("不启用管理员 PIN","关闭 PIN 后，本机和远程访问者都能执行服务控制、配置导入和密码管理。确定继续？")){dialog._finish?.(false);return;}try{await api("/api/launcher/auth/disable",{method:"POST"});state.pinMode="disabled";state.unlocked=true;dialog._finish?.(true);updateLockButton();renderSecurityState();toast("管理员 PIN 已关闭");}catch(error){dialog._finish?.(false);toast(error.message);}};
-$("pinForm").addEventListener("submit",async event=>{event.preventDefault();const dialog=$("pinDialog");try{const endpoint=dialog.dataset.setup==="1"?"setup":"unlock";const result=await api(`/api/launcher/auth/${endpoint}`,{method:"POST",body:JSON.stringify({pin:$("pinInput").value})});state.pinMode=result.pin_mode||"enabled";state.unlocked=true;updateLockButton();renderSecurityState();closePinDialog(true);toast("管理操作已解锁");}catch(error){$("pinError").textContent=error.message;}});
+$("pinForm").addEventListener("submit",async event=>{event.preventDefault();const dialog=$("pinDialog");try{const endpoint=dialog.dataset.setup==="1"?"setup":"unlock";const result=await api(`/api/launcher/auth/${endpoint}`,{method:"POST",body:JSON.stringify({pin:$("pinInput").value})});$("pinInput").value="";state.pinMode=result.pin_mode||"enabled";state.unlocked=true;state.databaseAccess=Boolean(result.database_access);updateLockButton();renderSecurityState();closePinDialog(true);toast("管理操作已解锁");if(state.databaseAccess)await showPage("credentials");}catch(error){$("pinError").textContent=error.message;}});
 function updateLockButton(){if(state.pinMode==="disabled")$("lockButton").textContent="PIN 未启用";else $("lockButton").textContent=state.unlocked?"锁定管理":"管理操作";}
-$("lockButton").onclick=async()=>{if(state.pinMode==="disabled"){document.querySelector('[data-page="settings"]').click();return;}if(state.unlocked){await api("/api/launcher/auth/lock",{method:"POST"});state.unlocked=false;updateLockButton();toast("已锁定");}else await ensureAdmin();};
+$("lockButton").onclick=async()=>{if(state.pinMode==="disabled"&&!state.databaseAccess){await showPinDialog(false);return;}if(state.unlocked){await api("/api/launcher/auth/lock",{method:"POST"});state.unlocked=false;state.databaseAccess=false;clearManagedCredentials();updateLockButton();toast("已锁定");}else await ensureAdmin();};
 
-document.querySelectorAll(".nav").forEach(button=>button.onclick=async()=>{document.querySelectorAll(".nav").forEach(item=>item.classList.toggle("active",item===button));document.querySelectorAll(".page").forEach(page=>page.classList.remove("active"));$(`${button.dataset.page}Page`).classList.add("active");if(button.dataset.page==="credentials"&&await ensureAdmin())await loadCredentials();if(button.dataset.page==="import"&&await ensureAdmin())await loadRoots();if(button.dataset.page==="settings")await refreshStatus();});
+async function showPage(name){clearManagedCredentials();document.querySelectorAll(".nav").forEach(item=>item.classList.toggle("active",item.dataset.page===name));document.querySelectorAll(".page").forEach(page=>page.classList.remove("active"));$(`${name}Page`).classList.add("active");if(name==="credentials"&&await ensureAdmin())await loadCredentials();if(name==="opcua"&&await ensureAdmin())await loadOpcuaEndpoints();if(name==="import"&&await ensureAdmin())await loadRoots();if(name==="settings")await refreshStatus();}
+document.querySelectorAll(".nav").forEach(button=>button.onclick=()=>showPage(button.dataset.page));
 
-async function loadCredentials(){try{const data=await api("/api/launcher/credentials");state.credentials=data.credentials;state.assignments=data.assignments;renderCredentials();}catch(error){if(error.status===401)state.unlocked=false;toast(error.message);}}
-function renderCredentials(){
-  const list=$("credentialList");list.replaceChildren();
-  if(!state.credentials.length){const empty=document.createElement("p");empty.className="hint";empty.textContent="尚未创建凭据档案";list.append(empty);}
-  for(const row of state.credentials){const item=document.createElement("div");item.className="credential";const info=document.createElement("div");const name=document.createElement("strong");name.textContent=row.name;const detail=document.createElement("div");detail.textContent=`${row.username}@${row.host}:${row.port}${row.database?` / ${row.database}`:""} · ${row.password_configured?"密码已配置":"无密码"}`;info.append(name,detail);const actions=document.createElement("div");actions.className="credential-actions";const edit=document.createElement("button");edit.textContent="编辑";edit.onclick=()=>openCredential(row);const test=document.createElement("button");test.textContent="测试";test.onclick=()=>testCredential(row.id);const remove=document.createElement("button");remove.textContent="删除";remove.className="danger";remove.onclick=()=>deleteCredential(row);actions.append(edit,test,remove);item.append(info,actions);list.append(item);}
-  const assignments=$("assignmentList");assignments.replaceChildren();for(const [service,label] of Object.entries({collector_web:"Collector",query_web:"Query Web",db_admin:"DB Admin"})){const item=document.createElement("div");item.className="assignment";const title=document.createElement("strong");title.textContent=label;const select=document.createElement("select");select.append(new Option("不使用中央凭据",""));for(const row of state.credentials)select.append(new Option(row.name,row.id));select.value=state.assignments[service]||"";select.onchange=()=>saveAssignment(service,select.value);item.append(title,select);assignments.append(item);}
+async function loadCredentials(){await loadDatabaseManagement();}
+
+async function loadOpcuaEndpoints(){
+  try{
+    const data=await api("/api/launcher/opcua/endpoints");
+    state.opcuaDefault=data.default_endpoint||"";
+    state.opcuaEndpoints=data.endpoints||{};
+    renderOpcuaEndpoints();
+  }catch(error){
+    if(error.status===401)state.unlocked=false;
+    toast(error.message);
+  }
 }
-function openCredential(row={}){$("credentialId").value=row.id||"";$("credentialName").value=row.name||"";$("credentialHost").value=row.host||"127.0.0.1";$("credentialPort").value=row.port||3306;$("credentialUsername").value=row.username||"root";$("credentialDatabase").value=row.database||"";$("credentialPassword").value="";$("credentialPassword").required=!row.id;$("credentialError").textContent="";$("credentialDialog").showModal();}
-$("newCredential").onclick=async()=>{if(await ensureAdmin())openCredential();};
-$("credentialCancel").onclick=()=>$("credentialDialog").close("cancel");
-$("credentialForm").addEventListener("submit",async event=>{event.preventDefault();if(event.submitter&&event.submitter.id!=="credentialSave"){$("credentialDialog").close("cancel");return;}const body={id:$("credentialId").value||undefined,name:$("credentialName").value,engine:"mysql",host:$("credentialHost").value,port:Number($("credentialPort").value),username:$("credentialUsername").value,database:$("credentialDatabase").value,password:$("credentialPassword").value};try{await api("/api/launcher/credentials",{method:"POST",body:JSON.stringify(body)});$("credentialDialog").close();toast(SdI18n.t('launcher.credentials.saved'));await loadCredentials();}catch(error){$("credentialError").textContent=error.message;}});
-async function saveAssignment(service,credential_id){try{await api(`/api/launcher/credentials/assignments/${service}`,{method:"PUT",body:JSON.stringify({credential_id})});toast("分配已保存，运行中的服务正在重启");await loadCredentials();}catch(error){toast(error.message);}}
-async function testCredential(id){try{const result=await api(`/api/launcher/credentials/${id}/test`,{method:"POST"});toast(result.message);}catch(error){toast(error.message);}}
-async function deleteCredential(row){if(!await confirmAction("删除凭据",`删除“${row.name}”并取消所有服务分配？`))return;try{await api(`/api/launcher/credentials/${row.id}`,{method:"DELETE"});toast("凭据已删除");await loadCredentials();}catch(error){toast(error.message);}}
+function renderOpcuaEndpoints(){
+  const list=$("opcuaEndpointList");
+  list.replaceChildren();
+  const entries=Object.values(state.opcuaEndpoints||{});
+  if(!entries.length){
+    const empty=document.createElement("p");
+    empty.className="hint";
+    empty.textContent=SdI18n.t('launcher.opcua.empty');
+    list.append(empty);
+    return;
+  }
+  for(const row of entries){
+    const isDefault=row.name===state.opcuaDefault;
+    const item=document.createElement("div");
+    item.className="credential";
+    const info=document.createElement("div");
+    const heading=document.createElement("div");
+    heading.className="opcua-heading";
+    const name=document.createElement("strong");
+    name.textContent=row.name;
+    heading.append(name);
+    if(isDefault){
+      const badge=document.createElement("span");
+      badge.className="opcua-default-badge";
+      badge.textContent=SdI18n.t('launcher.opcua.defaultBadge');
+      heading.append(badge);
+    }
+    const detail=document.createElement("div");
+    detail.textContent=SdI18n.t('launcher.opcua.detailLine',{
+      url:row.endpoint_url||"-",
+      user:row.username||SdI18n.t('launcher.opcua.anonymous'),
+      pwd:row.password_configured?SdI18n.t('launcher.opcua.pwdConfigured'):SdI18n.t('launcher.opcua.pwdEmpty'),
+      ns:row.namespace??6,
+      timeout:row.timeout_s??5,
+    });
+    info.append(heading,detail);
+    const actions=document.createElement("div");
+    actions.className="credential-actions";
+    const edit=document.createElement("button");
+    edit.textContent=SdI18n.t('launcher.opcua.edit');
+    edit.onclick=()=>openOpcuaEndpoint(row);
+    const test=document.createElement("button");
+    test.textContent=SdI18n.t('launcher.opcua.test');
+    test.onclick=()=>testOpcuaEndpoint(row.name);
+    const setDef=document.createElement("button");
+    setDef.textContent=SdI18n.t('launcher.opcua.setDefault');
+    setDef.disabled=isDefault;
+    setDef.onclick=()=>setDefaultOpcuaEndpoint(row.name);
+    const remove=document.createElement("button");
+    remove.textContent=SdI18n.t('launcher.opcua.delete');
+    remove.className="danger";
+    remove.onclick=()=>deleteOpcuaEndpoint(row.name);
+    actions.append(edit,test,setDef,remove);
+    item.append(info,actions);
+    list.append(item);
+  }
+}
+function openOpcuaEndpoint(row={}){
+  const editing=Boolean(row.name);
+  $("opcuaOriginalName").value=row.name||"";
+  $("opcuaName").value=row.name||"";
+  $("opcuaName").readOnly=editing;
+  $("opcuaUrl").value=row.endpoint_url||"opc.tcp://127.0.0.1:4840/";
+  $("opcuaNamespace").value=row.namespace??6;
+  $("opcuaTimeout").value=row.timeout_s??5;
+  $("opcuaUsername").value=row.username||"";
+  $("opcuaPassword").value="";
+  $("opcuaClearPassword").checked=false;
+  $("opcuaSetDefault").checked=editing?row.name===state.opcuaDefault:!Object.keys(state.opcuaEndpoints||{}).length;
+  $("opcuaError").textContent="";
+  $("opcuaDialog").showModal();
+}
+$("newOpcuaEndpoint").onclick=async()=>{if(await ensureAdmin())openOpcuaEndpoint();};
+$("opcuaCancel").onclick=()=>$("opcuaDialog").close("cancel");
+$("opcuaForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(event.submitter&&event.submitter.id!=="opcuaSave"){$("opcuaDialog").close("cancel");return;}
+  const body={
+    name:$("opcuaName").value.trim(),
+    endpoint_url:$("opcuaUrl").value.trim(),
+    namespace:Number($("opcuaNamespace").value||6),
+    timeout_s:Number($("opcuaTimeout").value||5),
+    username:$("opcuaUsername").value.trim(),
+    password:$("opcuaPassword").value,
+    clear_password:$("opcuaClearPassword").checked,
+    set_default:$("opcuaSetDefault").checked,
+  };
+  try{
+    await api("/api/launcher/opcua/endpoints",{method:"POST",body:JSON.stringify(body)});
+    $("opcuaDialog").close();
+    toast(SdI18n.t('launcher.opcua.saved'));
+    await loadOpcuaEndpoints();
+  }catch(error){
+    $("opcuaError").textContent=error.message;
+  }
+});
+async function testOpcuaEndpoint(name){
+  toast(SdI18n.t('launcher.opcua.testing'));
+  try{
+    const result=await api(`/api/launcher/opcua/endpoints/${encodeURIComponent(name)}/test`,{method:"POST"});
+    const message=result.product_name
+      ?SdI18n.t('launcher.opcua.testOk',{product:result.product_name,state:result.server_state||"-",count:result.namespace_count??0})
+      :SdI18n.t('launcher.opcua.testOkSimple',{count:result.namespace_count??0});
+    toast(message);
+  }catch(error){
+    toast(error.message);
+  }
+}
+async function setDefaultOpcuaEndpoint(name){
+  try{
+    await api("/api/launcher/opcua/default",{method:"PUT",body:JSON.stringify({name})});
+    toast(SdI18n.t('launcher.opcua.defaultSaved'));
+    await loadOpcuaEndpoints();
+  }catch(error){
+    toast(error.message);
+  }
+}
+async function deleteOpcuaEndpoint(name){
+  if(!await confirmAction(SdI18n.t('launcher.opcua.deleteTitle'),SdI18n.t('launcher.opcua.deleteConfirm',{name})))return;
+  try{
+    await api(`/api/launcher/opcua/endpoints/${encodeURIComponent(name)}`,{method:"DELETE"});
+    toast(SdI18n.t('launcher.opcua.deleted'));
+    await loadOpcuaEndpoints();
+  }catch(error){
+    toast(error.message);
+  }
+}
 
 function renderRoots(roots,preserveBrowser=false){const signature=JSON.stringify(roots.map(row=>[row.path,row.exists]));if(preserveBrowser&&signature===state.rootSignature)return;state.rootSignature=signature;const grid=$("rootGrid");grid.replaceChildren();for(const row of roots){const button=document.createElement("button");button.className="root";button.textContent=`${row.name}\n${row.path}`;button.disabled=!row.exists;button.onclick=()=>browse(row.path);grid.append(button);}if(!preserveBrowser){$("entryGrid").replaceChildren();$("browserPath").textContent="请选择 U 盘或导入箱";}}
 async function refreshImportRoots(preserveBrowser=true,silent=false){try{const data=await api("/api/launcher/filesystem/roots");renderRoots(data.roots||[],preserveBrowser);}catch(error){if(!silent)toast(error.message);}}
@@ -85,6 +212,8 @@ async function applyImport(){if(!await confirmAction("应用配置","系统会�
 
 function renderSecurityState(){
   const mode=state.pinMode;
+  $("databaseConfigurationRequired").classList.toggle("hidden",!state.status?.security?.database_configuration_required);
+  const error=state.status?.security?.database_error||'';$("databaseConfigError").textContent=error;$("databaseConfigError").classList.toggle("hidden",!error);
   $("securityWarning").classList.toggle("hidden",mode!=="disabled");
   $("pinStatusText").textContent=mode==="enabled"?"PIN 保护已启用，管理操作需要解锁。":mode==="disabled"?"PIN 保护已关闭，所有访问者都可以执行管理操作。":"尚未选择是否启用管理员 PIN。";
   $("configurePin").classList.toggle("hidden",mode==="enabled");
@@ -98,7 +227,8 @@ function renderNetworkState(){
   $("networkMessage").textContent=network.last_error||network.warning||(network.applying?"正在切换监听地址并重启运行中的服务…":network.mode==="global"?"当前允许其他设备访问 8090–8094。":"当前仅允许本机访问。");
 }
 $("configurePin").onclick=async()=>{if(await showPinDialog(true))await refreshStatus();};
-$("disablePin").onclick=async()=>{if(!await ensureAdmin())return;if(!await confirmAction("关闭 PIN 保护","关闭后，本机和远程访问者都可以执行全部管理操作。确定关闭？"))return;try{await api("/api/launcher/auth/disable",{method:"POST"});state.pinMode="disabled";state.unlocked=true;toast("管理员 PIN 已关闭");await refreshStatus();}catch(error){toast(error.message);}};
+$("disablePin").onclick=async()=>{if(!await ensureAdmin())return;if(!await confirmAction("关闭 PIN 保护","关闭后，本机和远程访问者都可以执行全部管理操作。确定关闭？"))return;try{await api("/api/launcher/auth/disable",{method:"POST"});state.pinMode="disabled";state.unlocked=true;state.databaseAccess=false;clearManagedCredentials();toast("管理员 PIN 已关闭");await refreshStatus();}catch(error){toast(error.message);}};
 $("saveNetworkMode").onclick=async()=>{const selected=document.querySelector('input[name="networkMode"]:checked');if(!selected||!await ensureAdmin())return;const mode=selected.value;const remote=!['127.0.0.1','localhost','::1'].includes(window.location.hostname);const warning=mode==="local"&&remote?"切换后当前远程连接会中断，只能在设备本机打开 http://127.0.0.1:8090。确定继续？":"切换时会重启当前运行的四个业务服务，确定继续？";if(!await confirmAction("应用网络设置",warning))return;try{const result=await api("/api/launcher/settings/network",{method:"PUT",body:JSON.stringify({mode})});toast(result.warning||"网络模式正在切换");if(mode==="local"&&remote){$("networkMessage").textContent="远程连接即将中断，请到设备本机继续操作。";}else setTimeout(refreshStatus,1500);}catch(error){toast(error.message);}};
 
+$("configureDatabase").onclick=()=>showPage("credentials");
 buildPinPad();refreshStatus();setInterval(refreshStatus,2000);setInterval(()=>{if($("importPage").classList.contains("active"))refreshImportRoots(true,true);},1000);

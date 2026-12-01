@@ -105,6 +105,7 @@ class QueryConditionConfig(BaseModel):
 
 class QueryConditionsUpdateRequest(BaseModel):
     view_name: str
+    group: str = Field(..., min_length=1)
     conditions: list[QueryConditionConfig] = Field(default_factory=list)
 
 
@@ -142,6 +143,7 @@ class PluginCursorRequest(BaseModel):
 
 
 class OpcUaSettingsRequest(BaseModel):
+    endpoint_ref: str = ""
     endpoint_url: str = ""
     username: str = ""
     password: str = ""
@@ -152,6 +154,7 @@ class OpcUaSettingsRequest(BaseModel):
 
 
 class OpcUaBrowseRequest(BaseModel):
+    endpoint_ref: str = ""
     endpoint_url: str = ""
     username: str = ""
     password: str = ""

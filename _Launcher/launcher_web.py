@@ -16,11 +16,18 @@ from fastapi.staticfiles import StaticFiles
 
 from launcher_imports import ConfigImportManager, FilesystemBrowserError
 from launcher_security import LauncherSecurityStore
+from sd_sma_common.opcua_manager import (
+    OpcUaConfigStore,
+    OpcUaConnectionManager,
+    default_config_store as default_opcua_config_store,
+    default_connection_manager,
+)
 from sd_sma_common.session_bridge import COOKIE_NAME as SDSMA_COOKIE, parse_cookie
 
 
 SESSION_COOKIE = "sd_sma_launcher_admin"
 MANAGED_DB_SERVICES = {"collector_web", "query_web", "db_admin"}
+MANAGED_OPCUA_SERVICES = ("collector_web", "query_web")
 
 
 def create_management_app(
@@ -29,15 +36,32 @@ def create_management_app(
     importer: ConfigImportManager,
     static_dir: Path,
     network: Any | None = None,
+    database: Any | None = None,
+    opcua_store: OpcUaConfigStore | None = None,
+    opcua_manager: OpcUaConnectionManager | None = None,
 ) -> FastAPI:
     app = FastAPI(title="SD SMA Launcher", version="1.0")
     common_web = static_dir.resolve().parent.parent / "_Prj" / "SD_SMA_COMMON" / "sd_sma_common" / "web"
     app.mount("/common", StaticFiles(directory=str(common_web)), name="common")
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
+    def _opcua_store() -> OpcUaConfigStore:
+        return opcua_store if opcua_store is not None else default_opcua_config_store()
+
+    def _opcua_manager() -> OpcUaConnectionManager:
+        return opcua_manager if opcua_manager is not None else default_connection_manager
+
+    def _restart_opcua_services() -> list[str]:
+        affected = list(MANAGED_OPCUA_SERVICES)
+        if supervisor is not None:
+            supervisor.restart_if_running(affected)
+        return affected
+
     @app.middleware("http")
     async def local_origin_guard(request: Request, call_next: Any) -> Response:
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            if database is not None and database.applying:
+                return Response('Database switch in progress', status_code=409)
             origin = request.headers.get("origin", "").strip()
             origin_host = urlsplit(origin).netloc.lower() if origin else ""
             request_host = request.headers.get("host", "").strip().lower()
@@ -76,6 +100,8 @@ def create_management_app(
             "pin_configured": security.pin_configured,
             "pin_enabled": security.pin_enabled,
             "pin_mode": security.pin_mode,
+            "database_error": security.load_error or security.database_error,
+            "database_configuration_required": security.database_configuration_required,
         }
         if network is not None:
             result["network"] = network.status()
@@ -109,7 +135,8 @@ def create_management_app(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", max_age=security.session_seconds)
-        return {"ok": True, "unlocked": True}
+        return {"ok": True, "unlocked": True, "pin_mode": security.pin_mode,
+                "database_access": security.verify_database_session(token)}
 
     @app.post("/api/launcher/auth/lock")
     def lock(request: Request, response: Response) -> dict[str, Any]:
@@ -127,6 +154,7 @@ def create_management_app(
             "pin_configured": security.pin_configured,
             "pin_enabled": security.pin_enabled,
             "pin_mode": security.pin_mode,
+            "database_access": security.verify_database_session(request.cookies.get(SESSION_COOKIE)),
         }
 
     @app.get("/api/launcher/settings/network")
@@ -163,6 +191,49 @@ def create_management_app(
         require_admin(request)
         return security.public_credentials()
 
+    @app.get('/api/launcher/database')
+    def database_status(request: Request) -> dict:
+        require_admin(request)
+        if database is None:
+            raise HTTPException(503, '数据库管理不可用')
+        return database.status()
+
+    @app.post('/api/launcher/database/test')
+    async def database_test(request: Request) -> dict:
+        require_admin(request)
+        if database is None:
+            raise HTTPException(503, '数据库管理不可用')
+        try:
+            body = await request.json()
+            return await asyncio.to_thread(database.test, body)
+        except (ValueError, TypeError, RuntimeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post('/api/launcher/database/credentials/reveal')
+    async def reveal_database_credentials(request: Request, response: Response) -> dict:
+        require_admin(request)
+        if not security.verify_database_session(request.cookies.get(SESSION_COOKIE)):
+            raise HTTPException(403, '需要后台管理员解锁')
+        if database is None or database.managed is None:
+            raise HTTPException(503, '当前环境未安装内置数据库')
+        try:
+            credentials = await asyncio.to_thread(database.managed.credentials, include_root=True)
+        except (OSError, RuntimeError, ValueError):
+            raise HTTPException(503, '无法读取托管凭据，请检查原凭据文件和本机权限') from None
+        response.headers['Cache-Control'] = 'no-store'
+        return {'credentials': credentials}
+
+    @app.post('/api/launcher/database/apply')
+    async def database_apply(request: Request) -> dict:
+        require_admin(request)
+        if database is None:
+            raise HTTPException(503, '数据库管理不可用')
+        try:
+            body = await request.json()
+            return await asyncio.to_thread(database.apply, body)
+        except (ValueError, TypeError, RuntimeError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.post("/api/launcher/credentials")
     async def save_credential(request: Request) -> dict[str, Any]:
         require_admin(request)
@@ -171,6 +242,8 @@ def create_management_app(
         affected_before = security.services_for_credential(credential_id) if credential_id else []
         try:
             saved = security.upsert_credential(body)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
         affected = sorted(set(affected_before + security.services_for_credential(str(saved["id"]))))
@@ -181,19 +254,26 @@ def create_management_app(
     def delete_credential(credential_id: str, request: Request) -> dict[str, Any]:
         require_admin(request)
         affected = security.services_for_credential(credential_id)
-        security.delete_credential(credential_id)
+        try:
+            security.delete_credential(credential_id)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
         supervisor.restart_if_running(affected)
         return {"ok": True, "restarted_services": affected}
 
     @app.put("/api/launcher/credentials/assignments/{service}")
     async def assign_credential(service: str, request: Request) -> dict[str, Any]:
         require_admin(request)
+        if database is not None:
+            raise HTTPException(409, '请通过数据库统一应用修改连接')
         if service not in MANAGED_DB_SERVICES:
             raise HTTPException(400, "该服务不使用 Launcher 数据库凭据")
         body = await request.json()
         credential_id = str(body.get("credential_id") or "") or None
         try:
             security.assign(service, credential_id)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
         supervisor.restart_if_running([service])
@@ -218,8 +298,81 @@ def create_management_app(
             )
             connection.close()
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(400, f"连接失败：{exc}") from exc
+            raise HTTPException(400, "连接失败，请检查地址、账号、权限及认证/TLS要求") from exc
         return {"ok": True, "message": "数据库连接成功"}
+
+    @app.get("/api/launcher/opcua/endpoints")
+    def opcua_endpoints(request: Request) -> dict[str, Any]:
+        require_admin(request)
+        return _opcua_store().list_public_endpoints()
+
+    @app.post("/api/launcher/opcua/endpoints")
+    async def save_opcua_endpoint(request: Request) -> dict[str, Any]:
+        require_admin(request)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "请求体必须是 JSON 对象")
+        name = str(body.get("name") or "").strip()
+        payload: dict[str, Any] = {
+            key: body[key]
+            for key in ("endpoint_url", "host", "port", "username", "password", "clear_password", "namespace", "timeout_s")
+            if key in body
+        }
+        try:
+            saved = _opcua_store().save_endpoint(name, payload, set_default=bool(body.get("set_default")))
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        affected = _restart_opcua_services()
+        return {
+            "ok": True,
+            "endpoint": saved,
+            "default_endpoint": _opcua_store().load_raw()["default_endpoint"],
+            "restarted_services": affected,
+        }
+
+    @app.put("/api/launcher/opcua/default")
+    async def set_default_opcua_endpoint(request: Request) -> dict[str, Any]:
+        require_admin(request)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "请求体必须是 JSON 对象")
+        name = str(body.get("name") or "").strip()
+        try:
+            default_name = _opcua_store().set_default_endpoint(name)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        affected = _restart_opcua_services()
+        return {"ok": True, "default_endpoint": default_name, "restarted_services": affected}
+
+    @app.delete("/api/launcher/opcua/endpoints/{name}")
+    def delete_opcua_endpoint(name: str, request: Request) -> dict[str, Any]:
+        require_admin(request)
+        if not _opcua_store().delete_endpoint(name):
+            raise HTTPException(404, "OPC UA 端点不存在")
+        affected = _restart_opcua_services()
+        return {
+            "ok": True,
+            "default_endpoint": _opcua_store().load_raw()["default_endpoint"],
+            "restarted_services": affected,
+        }
+
+    @app.post("/api/launcher/opcua/endpoints/{name}/test")
+    async def test_opcua_endpoint(name: str, request: Request) -> dict[str, Any]:
+        require_admin(request)
+        endpoint = _opcua_store().get_endpoint(name)
+        if endpoint is None:
+            raise HTTPException(404, "OPC UA 端点不存在")
+        result = await _opcua_manager().check_connection(
+            endpoint.endpoint_url,
+            username=endpoint.username,
+            password=endpoint.password,
+            timeout_s=endpoint.timeout_s,
+        )
+        if not result.get("ok"):
+            raise HTTPException(400, str(result.get("message") or "OPC UA 连接失败"))
+        return result
 
     @app.get("/api/launcher/filesystem/roots")
     def filesystem_roots(request: Request) -> dict[str, Any]:

@@ -12,39 +12,19 @@ COMMON_ROOT = Path(__file__).resolve().parents[2] / "SD_SMA_COMMON"
 if str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
+from sd_sma_common.opcua_manager import (
+    DEFAULT_OPCUA_HOST as _OPCUA_DEFAULT_HOST,
+    DEFAULT_OPCUA_PORT as _OPCUA_DEFAULT_PORT,
+    default_config_store as _default_opcua_config_store,
+    normalize_opcua_endpoint_url,
+)
 from sd_sma_common.password_store import (
     migrate_password_mapping,
     password_is_configured,
     prepare_password_mapping,
     resolve_password,
 )
-
-_OPCUA_DEFAULT_HOST = "127.0.0.1"
-_OPCUA_DEFAULT_PORT = 4840
-
-
-def normalize_opcua_endpoint_url(endpoint_url: str) -> str:
-    """Normalize UI/profile endpoint strings to opc.tcp://host:port/."""
-    raw = str(endpoint_url or "").strip()
-    if not raw:
-        return ""
-
-    text = re.sub(r"^opc\s+tcp:", "opc.tcp:", raw, flags=re.IGNORECASE)
-    if not text.lower().startswith("opc.tcp://"):
-        host_port = re.match(r"^([^/:]+):(\d+)(?:/.*)?$", text)
-        if host_port:
-            text = f"opc.tcp://{host_port.group(1)}:{host_port.group(2)}/"
-        elif re.match(r"^[A-Za-z0-9_.-]+$", text):
-            text = f"opc.tcp://{text}:{_OPCUA_DEFAULT_PORT}/"
-        else:
-            return ""
-    elif not text.endswith("/"):
-        text = f"{text}/"
-
-    match = re.match(r"^opc\.tcp://([^/:]+):(\d+)/", text, flags=re.IGNORECASE)
-    if not match or not match.group(1) or int(match.group(2)) <= 0:
-        return ""
-    return text
+from sd_sma_common.database_settings import database_credentials_from_env, without_database_credentials, effective_database_settings
 
 
 class UnifiedConfigStore:
@@ -123,7 +103,6 @@ class UnifiedConfigStore:
                 "name": "",
                 "host": "127.0.0.1",
                 "port": 3306,
-                "username": "",
             },
             "query_limits": {
                 "requests_per_minute": 120,
@@ -187,6 +166,9 @@ class UnifiedConfigStore:
             "poll_interval_ms": cls._clamp_poll_interval_ms(data.get("poll_interval_ms", 500)),
             "nodes": cls._normalize_opcua_nodes(data.get("nodes")),
         }
+        endpoint_ref = str(data.get("endpoint_ref", "") or "").strip()
+        if endpoint_ref:
+            normalized["endpoint_ref"] = endpoint_ref
         if "password" in data:
             normalized["password"] = str(data.get("password") or "")
         return normalized
@@ -322,14 +304,10 @@ class UnifiedConfigStore:
             changed = True
         app_settings = dict(normalized.get("app_settings", {}))
         database = app_settings.get("database")
-        migrated_database, database_changed = migrate_password_mapping(
-            self.config_dir,
-            database if isinstance(database, dict) else {},
-        )
+        migrated_database = without_database_credentials(database) if isinstance(database, dict) else {}
         if not isinstance(database, dict):
             migrated_database = dict(self._default_app_settings()["database"])
-            database_changed = True
-        if database_changed or migrated_database != database:
+        if migrated_database != database:
             app_settings["database"] = migrated_database
             normalized["app_settings"] = app_settings
             changed = True
@@ -524,11 +502,8 @@ class UnifiedConfigStore:
                 return self._clone_json(self._active_config_cache), signature
 
             data = self._load_json(path)
-            data, changed = self._normalize_profile_data(data, path.stem)
-            if changed:
-                self._write_json(path, data)
-                profile_signature = self._file_signature(path)
-                signature = (active_name, pointer_signature, profile_signature)
+            # 读取只在内存中兼容旧配置，实际清理留到用户保存。
+            data, _ = self._normalize_profile_data(data, path.stem)
 
             self._active_config_cache = data
             self._active_config_signature = signature
@@ -547,52 +522,28 @@ class UnifiedConfigStore:
     def get_app_settings(self) -> dict[str, Any]:
         settings = dict(self.get_active_config().get("app_settings", {}))
         database = dict(settings.get("database", {}))
+        database['type'] = os.environ.get('SD_SMA_DB_ENGINE') or database.get('type', 'mysql')
         database["host"] = os.environ.get("SD_SMA_DB_HOST") or database.get("host", "127.0.0.1")
         database["port"] = int(os.environ.get("SD_SMA_DB_PORT") or database.get("port", 3306))
-        database["username"] = os.environ.get("SD_SMA_DB_USERNAME") or database.get("username", "")
         database["name"] = os.environ.get("SD_SMA_DB_DATABASE") or database.get("name", "")
-        database["password"] = resolve_password(
-            self.config_dir,
-            database,
-            env_name="SD_SMA_DB_PASSWORD",
-            label="数据库",
-        )
-        database.pop("password_enc", None)
+        database.update(database_credentials_from_env())
         settings["database"] = database
         return settings
 
     def get_public_app_settings(self) -> dict[str, Any]:
         config = self.get_active_config()
         settings = dict(config.get("app_settings", {}))
-        database = dict(settings.get("database", {}))
+        database = without_database_credentials(effective_database_settings(settings.get('database', {})))
+        database['launcher_managed'] = bool(os.getenv('SD_SMA_DB_CREDENTIAL_MANAGED'))
         database["host"] = os.environ.get("SD_SMA_DB_HOST") or database.get("host", "127.0.0.1")
         database["port"] = int(os.environ.get("SD_SMA_DB_PORT") or database.get("port", 3306))
-        database["username"] = os.environ.get("SD_SMA_DB_USERNAME") or database.get("username", "")
         database["name"] = os.environ.get("SD_SMA_DB_DATABASE") or database.get("name", "")
-        database.pop("password", None)
-        database.pop("password_enc", None)
-        database["password_configured"] = password_is_configured(
-            config.get("app_settings", {}).get("database", {}),
-            "SD_SMA_DB_PASSWORD",
-        )
         settings["database"] = database
         return settings
 
     def save_app_settings(self, data: dict[str, Any]) -> None:
         config = self.get_active_config()
-        existing_settings = config.get("app_settings", {})
-        existing_database = (
-            existing_settings.get("database", {})
-            if isinstance(existing_settings, dict)
-            else {}
-        )
-        settings = dict(data)
-        settings["database"] = prepare_password_mapping(
-            self.config_dir,
-            settings.get("database", {}),
-            existing_database if isinstance(existing_database, dict) else {},
-        )
-        config["app_settings"] = settings
+        config["app_settings"] = dict(data)
         self.save_active_config(config)
 
     def get_query_view_config(self) -> dict[str, Any]:
@@ -622,6 +573,17 @@ class UnifiedConfigStore:
             label="OPC UA",
         )
         runtime.pop("password_enc", None)
+        endpoint_ref = str(runtime.get("endpoint_ref") or "").strip() or None
+        if endpoint_ref or not runtime.get("endpoint_url"):
+            resolved = _default_opcua_config_store().resolve_endpoint(
+                endpoint_ref,
+                fallback_url=str(runtime.get("endpoint_url") or ""),
+                fallback_username=str(runtime.get("username") or ""),
+                fallback_password=str(runtime.get("password") or ""),
+            )
+            runtime["endpoint_url"] = resolved.endpoint_url
+            runtime["username"] = resolved.username
+            runtime["password"] = resolved.password
         return runtime
 
     def get_public_opcua_settings(self) -> dict[str, Any]:
@@ -655,20 +617,11 @@ class UnifiedConfigStore:
     def get_public_profile(self) -> dict[str, Any]:
         config = self.get_active_config()
         public = self._clone_json(config)
+        public['app_settings'] = self.get_public_app_settings()
         settings = public.get("app_settings")
         if not isinstance(settings, dict):
             settings = self._default_app_settings()
             public["app_settings"] = settings
-        database = settings.get("database") if isinstance(settings.get("database"), dict) else {}
-        database.pop("password", None)
-        database.pop("password_enc", None)
-        database["password_configured"] = password_is_configured(
-            (config.get("app_settings") or {}).get("database", {})
-            if isinstance(config.get("app_settings"), dict)
-            else {},
-            "SD_SMA_DB_PASSWORD",
-        )
-        settings["database"] = database
         opcua = self._normalize_opcua_settings(public.get("opcua"))
         opcua.pop("password", None)
         opcua.pop("password_enc", None)
@@ -677,7 +630,7 @@ class UnifiedConfigStore:
         return public
 
     def replace_active_profile(self, submitted: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-        """用提交的整份配置替换当前文件。密码与已保存密码合并；库能连上时去掉不存在的分组。"""
+        """替换当前文件，保留 OPC UA 密码；库能连上时去掉不存在的分组。"""
         if not isinstance(submitted, dict):
             raise ValueError("配置必须为 JSON 对象")
         query_view = submitted.get("query_view")
@@ -686,13 +639,9 @@ class UnifiedConfigStore:
             raise ValueError("整份保存需要 query_view 与 plugins")
 
         existing = self.get_active_config()
-        existing_settings = existing.get("app_settings") if isinstance(existing.get("app_settings"), dict) else {}
         app_settings = dict(submitted.get("app_settings") or {})
-        app_settings["database"] = prepare_password_mapping(
-            self.config_dir,
-            app_settings.get("database") if isinstance(app_settings.get("database"), dict) else {},
-            existing_settings.get("database") if isinstance(existing_settings.get("database"), dict) else {},
-        )
+        database = app_settings.get("database")
+        app_settings["database"] = without_database_credentials(database) if isinstance(database, dict) else {}
         if not isinstance(app_settings.get("query_limits"), dict):
             app_settings["query_limits"] = dict(self._default_app_settings()["query_limits"])
 
@@ -710,14 +659,7 @@ class UnifiedConfigStore:
             "query_view": self._clone_json(query_view),
             "plugins": self._clone_json(plugins),
         }
-        runtime_database = dict(app_settings["database"])
-        runtime_database["password"] = resolve_password(
-            self.config_dir,
-            runtime_database,
-            env_name="SD_SMA_DB_PASSWORD",
-            label="数据库",
-        )
-        runtime_database.pop("password_enc", None)
+        runtime_database = effective_database_settings(app_settings['database'])
         live_groups = ConfigManager.probe_groups(runtime_database)
         report = ConfigManager.prune_editor_profile(profile, live_groups)
         ConfigManager.drop_view_query_conditions(profile.get("query_view"))
@@ -1122,7 +1064,7 @@ class ConfigManager:
             resolved.append(item)
         return resolved
 
-    def describe_query_conditions(self, view_name: str) -> dict[str, Any]:
+    def describe_query_conditions(self, view_name: str, group: str) -> dict[str, Any]:
         """配置页读取：未保存过 query_conditions 时带回旧批次号来源，绑定列可先为空。"""
         config = self.get_query_view_config()
         self._validate_query_view_config(config)
@@ -1130,21 +1072,25 @@ class ConfigManager:
         if view_name not in views:
             raise ValueError(f"Unknown view_name: {view_name}")
         view = views[view_name]
-        legacy = "query_conditions" not in view
+        legacy = not self._conditions_explicit(view, group)
         return {
             "view_name": view_name,
+            "group": group,
             "legacy": legacy,
-            "conditions": self.conditions_from_view(view, allow_empty_bind=legacy),
+            "conditions": self.conditions_from_view(view, group, allow_empty_bind=legacy),
         }
 
-    def update_query_conditions(self, view_name: str, conditions: list[dict[str, Any]]) -> list[dict[str, str]]:
+    def update_query_conditions(self, view_name: str, group: str, conditions: list[dict[str, Any]]) -> list[dict[str, str]]:
         config = self.get_query_view_config()
         self._validate_query_view_config(config)
         views = config.get("views", {})
         if view_name not in views:
             raise ValueError(f"Unknown view_name: {view_name}")
         normalized = self.normalize_query_conditions(conditions)
-        views[view_name]["query_conditions"] = normalized
+        group_config = views[view_name].get('per_group', {}).get(group)
+        if not isinstance(group_config, dict):
+            raise ValueError('请先保存查询分组配置')
+        group_config["query_conditions"] = normalized
         self._validate_query_view_config(config)
         self._write_query_view_config(config)
         return normalized

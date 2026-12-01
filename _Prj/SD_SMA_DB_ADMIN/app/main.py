@@ -34,6 +34,7 @@ if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
 
 from sd_sma_common import FilesystemBrowser, FilesystemBrowserError, windows_removable_roots
 from sd_sma_common.session_bridge import install_session_middleware
+from sd_sma_common.runtime_paths import resolve_data_root, runtime_path, sqlite_name
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
 BACKUP_DIR_ENV = "SD_SMA_DB_ADMIN_BACKUP_DIR"
@@ -57,12 +58,9 @@ def configure_console_logging() -> None:
 def _resolve_config_dir() -> Path:
     raw = os.getenv("SD_SMA_DB_ADMIN_CONFIG_DIR")
     if not raw:
-        return (BASE_DIR / "config").resolve()
+        return resolve_data_root() / "config/db_admin"
     value = raw.replace("${DB_ADMIN_ROOT}", str(BASE_DIR))
-    path = Path(os.path.expandvars(value))
-    if not path.is_absolute():
-        path = BASE_DIR / path
-    return path.resolve()
+    return runtime_path(value, service_root=BASE_DIR)
 
 
 CONFIG_DIR = _resolve_config_dir()
@@ -83,6 +81,10 @@ class DbConnection(BaseModel):
 class BackupRequest(BaseModel):
     connection: DbConnection
     database: str
+    output_dir: str = ""
+
+
+class OutputDirectoryConfig(BaseModel):
     output_dir: str = ""
 
 
@@ -178,15 +180,16 @@ def _config_path(value: str | None, default: Path) -> Path:
     path = Path(os.path.expandvars(raw))
     if not path.is_absolute():
         path = CONFIG_DIR / path
-    return path.resolve()
+    return runtime_path(path, service_root=BASE_DIR)
 
 
 def backup_dir() -> Path:
     cfg = load_config()
     configured = (os.getenv(BACKUP_DIR_ENV) or "").strip()
     if not configured:
-        configured = str(cfg.get("backup_dir") or "${DB_ADMIN_ROOT}/backups")
-    path = _config_path(configured, BASE_DIR / "backups")
+        configured = str(cfg.get("backup_dir") or "backups")
+    path = runtime_path(configured.replace("${DB_ADMIN_ROOT}", str(BASE_DIR)).replace("${CONFIG_DIR}", str(CONFIG_DIR)),
+                        service_root=BASE_DIR)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -196,7 +199,7 @@ def filesystem_browser(purpose: str) -> tuple[FilesystemBrowser, set[str], bool]
     configured = cfg.get("allowed_browse_roots") or []
     if not isinstance(configured, list):
         configured = []
-    roots = [backup_dir(), *configured, *windows_removable_roots()]
+    roots = [backup_dir(), resolve_output_dir(None), *configured, *windows_removable_roots()]
     normalized = purpose.strip().lower()
     if normalized == "sql":
         return FilesystemBrowser(roots), {".sql"}, True
@@ -232,7 +235,7 @@ def persist_last_output_dir(path: Path) -> None:
 def backup_roots() -> list[Path]:
     roots: list[Path] = []
     seen: set[str] = set()
-    for candidate in (backup_dir(), last_output_dir()):
+    for candidate in (backup_dir(), resolve_output_dir(None), last_output_dir()):
         if candidate is None:
             continue
         key = str(candidate.resolve())
@@ -246,12 +249,14 @@ def backup_roots() -> list[Path]:
 def resolve_output_dir(value: str | None) -> Path:
     raw = (value or "").strip()
     if not raw:
-        return backup_dir()
+        raw = str(load_config().get("output_dir") or "").strip()
+        if not raw:
+            return last_output_dir() or backup_dir()
     raw = raw.replace("${DB_ADMIN_ROOT}", str(BASE_DIR)).replace("${CONFIG_DIR}", str(CONFIG_DIR))
     path = Path(os.path.expandvars(raw))
     if not path.is_absolute():
         path = CONFIG_DIR / path
-    path = path.resolve()
+    path = runtime_path(path, service_root=BASE_DIR)
     path.mkdir(parents=True, exist_ok=True)
     if not path.is_dir():
         raise ValueError(f"Output directory is not available: {path}")
@@ -306,6 +311,13 @@ def _find_tool_under_roots(aliases: tuple[str, ...], roots: list[Path]) -> str |
 
 
 def resolve_mysql_tool(name: str) -> str:
+    bundled = os.getenv('SD_SMA_DB_TOOLS_DIR')
+    if bundled:
+        filename = 'mariadb-dump.exe' if name == 'mysqldump' else 'mariadb.exe'
+        path = Path(bundled) / filename
+        if not path.is_file():
+            raise FileNotFoundError('Packaged database client is missing; repair the installation')
+        return str(path)
     cfg = load_config()
     tools = cfg.get("mysql_tools") if isinstance(cfg.get("mysql_tools"), dict) else {}
     configured = str(tools.get(name) or "").strip()
@@ -392,10 +404,16 @@ def default_connection() -> dict[str, Any]:
         os.getenv("SD_SMA_DB_PASSWORD") or conn.get("password")
     )
     base["password_managed"] = bool(os.getenv("SD_SMA_DB_CREDENTIAL_MANAGED"))
+    base['managed_storage'] = os.getenv('SD_SMA_MANAGED_DATABASE') == '1'
+    if base['managed_storage']:
+        for key in ('host', 'port', 'username'):
+            base.pop(key, None)
     return base
 
 
 def persist_default_connection(conn: DbConnection) -> dict[str, Any]:
+    if os.getenv('SD_SMA_DB_CREDENTIAL_MANAGED'):
+        raise HTTPException(409, 'Managed storage connection is controlled by Launcher')
     cfg = load_config()
     current = dict(cfg.get("default_connection") or {}) if isinstance(cfg.get("default_connection"), dict) else {}
     legacy_password = str(current.get("password") or "")
@@ -517,13 +535,16 @@ def ensure_mysql_connection(conn: DbConnection) -> dict[str, Any]:
 def ensure_sqlite_connection(path: str) -> dict[str, Any]:
     if not path:
         raise ValueError("sqlite_path is required")
-    with sqlite3.connect(path) as db:
+    path = sqlite_name(path, service_root=BASE_DIR)
+    uri = Path(path).as_uri() + '?mode=rw' if path != ':memory:' else path
+    with sqlite3.connect(uri, uri=uri != ':memory:') as db:
         db.execute("SELECT 1")
     return {"ok": True, "engine": "sqlite", "path": path}
 
 
 _jobs: dict[str, dict[str, Any]] = {}
 _jobs_lock = threading.Lock()
+_database_hold = os.getenv('SD_SMA_DATABASE_SWITCH_HOLD') == '1'
 MAX_FINISHED_JOBS = 200
 MAX_JOB_LOG_LINES = 1000
 _confirmations: dict[str, dict[str, Any]] = {}
@@ -653,6 +674,9 @@ def start_job(
     now = datetime.now().isoformat(timespec="seconds")
     reserved_keys = _reserve_export_paths(protected_paths or [])
     with _jobs_lock:
+        if _database_hold:
+            _release_export_paths(reserved_keys)
+            raise HTTPException(409, 'Database switch in progress')
         cfg = load_config()
         max_running = max(1, int(cfg.get("max_concurrent_jobs") or 2))
         running = sum(1 for job in _jobs.values() if job.get("status") == "running")
@@ -1836,11 +1860,14 @@ async def _app_lifespan(_app: FastAPI):
 configure_console_logging()
 app = FastAPI(title="SD SMA DB Admin", version="0.1.0", lifespan=_app_lifespan)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "app" / "static")), name="static")
+app.mount("/common", StaticFiles(directory=str(COMMON_ROOT / "sd_sma_common" / "web")), name="common")
 install_session_middleware(app, exempt=AUTH_EXEMPT_PATHS)
 
 
 @app.middleware("http")
 async def forbid_cross_origin_writes(request: Request, call_next):
+    if _database_hold and request.method not in ('GET', 'HEAD', 'OPTIONS') and not request.url.path.startswith('/api/internal/database'):
+        return JSONResponse({'detail': 'Database switch in progress'}, status_code=409)
     if request.url.path in AUTH_EXEMPT_PATHS:
         return await call_next(request)
     if request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
@@ -1864,9 +1891,56 @@ def admin_page() -> FileResponse:
     return FileResponse(BASE_DIR / "app" / "static" / "admin.html")
 
 
+@app.get("/config")
+def config_page() -> FileResponse:
+    return FileResponse(BASE_DIR / "app" / "static" / "config.html")
+
+
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     return {"status": "ok"}
+
+
+from sd_sma_common.database_control import require_database_controller, database_connection_status
+
+
+@app.get('/api/internal/database')
+def database_runtime(request: Request) -> dict:
+    require_database_controller(request)
+    conn = managed_connection(DbConnection())
+    config = dict(type='mysql', host=conn.host, port=conn.port, username=conn.username,
+                  password=connection_password(conn), name=conn.database)
+    tools = {}
+    try:
+        for name in ('mysql', 'mysqldump'):
+            path = resolve_mysql_tool(name)
+            version = subprocess.run([path, '--version'], capture_output=True, text=True, timeout=5,
+                                     creationflags=subprocess.CREATE_NO_WINDOW)
+            if version.returncode:
+                raise OSError('Client probe failed')
+            tools[name] = version.stdout.strip()
+        available = True
+    except (OSError, subprocess.SubprocessError):
+        available = False
+    return {**database_connection_status(config), 'held': _database_hold,
+            'tools_available': available, 'tools': tools}
+
+
+@app.post('/api/internal/database/{action}')
+def database_control(action: str, request: Request) -> dict:
+    global _database_hold
+    require_database_controller(request)
+    with _jobs_lock:
+        busy = [job['id'] for job in _jobs.values() if job.get('status') == 'running']
+        if action == 'pause':
+            if busy:
+                raise HTTPException(409, '数据库运维任务尚未完成')
+            _database_hold = True
+        elif action == 'resume':
+            _database_hold = False
+        else:
+            raise HTTPException(400, 'Unknown database action')
+        return {'held': _database_hold, 'busy': busy}
 
 
 @app.get("/api/config")
@@ -1877,16 +1951,56 @@ def get_config() -> dict[str, Any]:
     return {
         "default_connection": connection,
         "backup_dir": str(backup_dir()),
+        "output_dir": str(resolve_output_dir(None)),
         "last_output_dir": str(remembered) if remembered else "",
         "mysql_tools": cfg.get("mysql_tools") or {},
         "max_concurrent_jobs": max(1, int(cfg.get("max_concurrent_jobs") or 2)),
     }
 
 
+@app.get('/api/storage/status')
+def managed_storage_status() -> dict[str, Any]:
+    managed = os.getenv('SD_SMA_MANAGED_DATABASE') == '1'
+    if not managed and not os.getenv('SD_SMA_DB_CREDENTIAL_MANAGED'):
+        return {'managed': False}
+    try:
+        conn = managed_connection(DbConnection())
+        with connect_mysql(conn) as db:
+            with db.cursor() as cursor:
+                cursor.execute('SELECT VERSION()')
+                version = str(cursor.fetchone()[0])
+                cursor.execute('SELECT COALESCE(SUM(data_length + index_length), 0) '
+                               'FROM information_schema.tables WHERE table_schema=%s', (conn.database,))
+                size = int(cursor.fetchone()[0])
+        result = {'managed': managed, 'external': not managed, 'available': True, 'version': version,
+                  'size_bytes': size, 'target': f'{conn.host}:{conn.port}/{conn.database}'}
+        if managed:
+            result['free_bytes'] = shutil.disk_usage(resolve_data_root()).free
+        return result
+    except pymysql.MySQLError as error:
+        code = error.args[0] if error.args else 0
+        return {'managed': managed, **({'external': True} if not managed else {}), 'available': False,
+                'error': 'credentials' if code in (1044, 1045, 1049) else 'unavailable'}
+    except OSError:
+        return {'managed': True, 'available': False, 'error': 'disk'}
+
+
 @app.post("/api/config/connection")
 def save_connection_config(conn: DbConnection) -> dict[str, Any]:
     saved = persist_default_connection(conn)
     return {"ok": True, "default_connection": saved}
+
+
+@app.post("/api/config/output")
+def save_output_config(settings: OutputDirectoryConfig) -> dict[str, Any]:
+    try:
+        path = resolve_output_dir(settings.output_dir.strip() or str(backup_dir()))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    cfg = load_config()
+    cfg["output_dir"] = str(path)
+    save_config(cfg)
+    return {"ok": True, "output_dir": str(path)}
 
 
 @app.get("/api/filesystem/roots")

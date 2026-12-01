@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
 from collections import deque
 from pathlib import Path
@@ -12,6 +13,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from runtime.collector_runtime import DataCollectionSystem
+from sd_sma_common.service_runtime import HOST_STOP_SECONDS
 
 from .config_manager import CollectorConfigManager
 
@@ -89,6 +91,15 @@ class CollectorHost:
         self._phase = "idle"
         self._last_error: Optional[str] = None
         self._log_handler = RingBufferLogHandler()
+        self._database_hold = os.getenv('SD_SMA_DATABASE_SWITCH_HOLD') in ('1', 'initial')
+        self._database_release = asyncio.Event()
+        if not self._database_hold:
+            self._database_release.set()
+        self._paused_live = False
+        self._filename = ''
+        self._last_storage = None
+        self._stop_requested = False
+        self._last_stop = None
 
     @property
     def phase(self) -> str:
@@ -118,8 +129,12 @@ class CollectorHost:
             raise ValueError("非法路径")
         return target
 
-    async def start(self, filename: str, collector_config_dir: Path) -> dict[str, Any]:
+    async def start(self, filename: str, collector_config_dir: Path, *, internal: bool = False) -> dict[str, Any]:
         async with self._lock:
+            if self._database_hold and not internal:
+                raise RuntimeError('数据库正在切换，请稍后启动采集')
+            if self._last_storage and (self._last_storage.data_queue or self._last_storage.retry_queue or self._last_storage.dead_letter_queue or getattr(self._last_storage, "_inflight", [])):
+                raise RuntimeError('上次采集仍有内存待写任务，请先恢复旧库并排空')
             if self._task and not self._task.done():
                 raise RuntimeError("采集已在运行中，请先停止")
             path = self.resolve_config_file(filename, collector_config_dir)
@@ -127,8 +142,11 @@ class CollectorHost:
                 raise FileNotFoundError(f"配置文件不存在: {path.name}")
 
             self._last_error = None
+            self._last_stop = None
+            self._stop_requested = False
             self._log_handler.clear()
             self._phase = "starting"
+            self._filename = filename
             path_str = str(path)
 
             async def runner() -> None:
@@ -143,7 +161,13 @@ class CollectorHost:
                         self._phase = "error"
                         self._last_error = "初始化失败，请查看下方日志或 data_collector.log"
                         return
-                    self._phase = "running"
+                    self._phase = 'paused' if self._database_hold else 'running'
+                    if self._stop_requested:
+                        return
+                    await self._database_release.wait()
+                    if self._stop_requested:
+                        return
+                    self._phase = 'running'
                     await sys_obj.start()
                 except asyncio.CancelledError:
                     if sys_obj is not None:
@@ -155,10 +179,14 @@ class CollectorHost:
                 finally:
                     self._phase = "stopping"
                     if sys_obj is not None:
+                        self._last_storage = sys_obj.storage_processor
                         try:
-                            await sys_obj.stop()
+                            self._last_stop = await sys_obj.stop()
                         except Exception:
-                            pass
+                            self._last_stop = dict(ok=False, remaining=None, reason='shutdown failed')
+                            logging.getLogger(__name__).exception("采集停机失败")
+                        if self._last_stop and not self._last_stop['ok']:
+                            self.record_error(f"停机未完全入库，剩余={self._last_stop['remaining']}。请检查积压与日志。")
                     self._system = None
                     self._task = None
                     self._phase = "idle"
@@ -170,19 +198,21 @@ class CollectorHost:
     async def stop(self) -> dict[str, Any]:
         async with self._lock:
             if not self._task or self._task.done():
-                return {"status": "idle", "message": "当前无采集任务"}
+                return {"status": "idle", "result": self._last_stop}
+            self._stop_requested = True
+            self._database_release.set()
             if self._system is not None:
                 self._system.running = False
             task = self._task
         try:
-            await asyncio.wait_for(task, timeout=180.0)
+            await asyncio.wait_for(asyncio.shield(task), timeout=HOST_STOP_SECONDS)
         except asyncio.TimeoutError:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-        return {"status": "stopped"}
+            self.record_error("采集停机超时，仍在刷新。请检查日志和积压。")
+            return {"status": "stopping", "result": dict(ok=False, remaining=None, reason="shutdown timed out")}
+        finally:
+            if self._database_hold:
+                self._database_release.clear()
+        return {"status": "stopped", "result": self._last_stop}
 
     def status(self) -> dict[str, Any]:
         snapshot: Any = None
@@ -195,11 +225,55 @@ class CollectorHost:
             "phase": self._phase,
             "snapshot": snapshot,
             "last_error": self._last_error,
+            "last_stop": self._last_stop,
             "task_active": bool(self._task and not self._task.done()),
         }
 
+    async def pause_database(self) -> dict:
+        async with self._lock:
+            if self._phase in ('starting', 'stopping'):
+                raise RuntimeError('采集正在启动或停止，请稍后重试')
+            self._database_hold = True
+            self._database_release.clear()
+            if self._system and self._system.running:
+                self._paused_live = True
+                self._phase = 'paused'
+                await self._system.data_collector.stop_collection()
+            storage = self._system.storage_processor if self._system else self._last_storage
+            if storage:
+                await storage.drain_for_database_switch()
+            return self.database_state()
+
+    def database_state(self) -> dict:
+        storage = self._system.storage_processor if self._system else self._last_storage
+        return dict(phase=self._phase, filename=self._filename, running=bool(self._system and self._system.running),
+                    held=self._database_hold, task_active=bool(self._task and not self._task.done()),
+                    storage=storage.get_runtime_metrics() if storage else {})
+
+    async def resume_database(self) -> dict:
+        async with self._lock:
+            if self._paused_live and self._system:
+                system = self._system
+                task = system.storage_processor.processing_task
+                if task and not task.done():
+                    await asyncio.wait_for(asyncio.shield(task), timeout=30)
+                await system.storage_processor.start_processing()
+                groups = [group for group in system.config.groups if group.name in system.config.database.data_groups]
+                await system.data_collector.start_collection(groups, {point.name: point for point in system.config.points})
+            self._paused_live = False
+            self._database_hold = False
+            self._database_release.set()
+            return self.database_state()
+
     async def shutdown(self) -> None:
-        await self.stop()
+        stopped = await self.stop()
+        result = stopped.get('result')
+        stop_file = os.getenv('SD_SMA_SERVICE_STOP_FILE')
+        if stop_file and result and not result['ok']:
+            storage = self._last_storage
+            preserved = result.get('recovery') or (storage and storage.persistent_queue_config.get('enabled'))
+            code = 2 if preserved and result['remaining'] is not None else 1
+            Path(stop_file).with_suffix('.result').write_text(str(code), encoding='ascii')
 
 
 _host: Optional[CollectorHost] = None

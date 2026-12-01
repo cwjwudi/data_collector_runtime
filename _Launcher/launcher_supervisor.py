@@ -113,7 +113,7 @@ class ServiceSupervisor:
             self._thread = threading.Thread(target=self._run, name="service-supervisor", daemon=True)
             self._thread.start()
 
-    def shutdown(self) -> None:
+    def shutdown(self, stop_all: Callable[[list[Any]], None] | None = None) -> bool:
         self._shutdown.set()
         self._wake.set()
         if self._thread:
@@ -125,11 +125,16 @@ class ServiceSupervisor:
                 item.state = "stopped"
                 item.health_ready = False
                 item.transition_at = _utc_now()
-        for process in processes:
-            try:
-                self.stop_process(process)
-            except Exception as exc:  # noqa: BLE001
-                print(f"[supervisor] shutdown failed: {exc}")
+        try:
+            if stop_all is not None:
+                stop_all(processes)
+            else:
+                for process in processes:
+                    self.stop_process(process)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[supervisor] shutdown failed: {exc}")
+            return False
+        return not any(getattr(process, "stop_error", "") for process in processes)
 
     def command(self, name: str, action: str) -> dict[str, Any]:
         if action not in {"start", "stop", "restart"}:
@@ -159,6 +164,38 @@ class ServiceSupervisor:
                 should_restart = bool(item and item.desired_running and item.process is not None)
             if should_restart:
                 self.command(name, "restart")
+
+    def database_hold(self, enabled: bool, *, initial_configuration: bool = False) -> None:
+        with self._lock:
+            for name in ('collector_web', 'db_admin'):
+                item = self._require(name)
+                hold = 'initial' if enabled and initial_configuration and name == 'collector_web' else '1' if enabled else ''
+                item.config['env'] = {**item.config.get('env', {}), 'SD_SMA_DATABASE_SWITCH_HOLD': hold}
+
+    def database_configuration_required(self, enabled: bool) -> None:
+        with self._lock:
+            for name in ('collector_web', 'query_web', 'db_admin'):
+                self._require(name).config['database_configuration_required'] = enabled
+            self._wake.set()
+
+    def stop_for_database(self, names: list[str], *, allow_backlog: bool = False) -> None:
+        """Synchronous stop: a failed termination must never allow a new target to start."""
+        with self._lock:
+            for name in names:
+                item = self._require(name)
+                item.desired_running = False
+                if item.process is not None:
+                    self.stop_process(item.process)
+                    code = item.process.process.poll()
+                    if getattr(item.process, "stop_error", "") and not (allow_backlog and code == 2):
+                        raise RuntimeError(item.process.stop_error)
+                    if code is None:
+                        raise RuntimeError('Service process did not stop: ' + name)
+                    item.process = None
+                item.state = 'stopped'
+                item.health_ready = False
+                item.restart_at = None
+            self._persist_desired_state()
 
     def set_listen_host(self, host: str) -> None:
         if host not in {"0.0.0.0", "127.0.0.1"}:
@@ -293,6 +330,9 @@ class ServiceSupervisor:
             if item.process is not None:
                 self._stop_locked(item)
             return
+        if item.config.get('database_configuration_required'):
+            item.last_error = '请重新配置数据库'
+            return
         if item.process is None:
             if item.restart_at is not None and now < item.restart_at:
                 item.state = "restarting"
@@ -340,6 +380,7 @@ class ServiceSupervisor:
         if process is not None:
             try:
                 self.stop_process(process)
+                item.last_error = getattr(process, "stop_error", "")
             except Exception as exc:  # noqa: BLE001
                 item.last_error = str(exc)
         item.state = "stopped"

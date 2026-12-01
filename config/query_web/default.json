@@ -8,7 +8,7 @@
       "host": "127.0.0.1",
       "port": 3306,
       "username": "root",
-      "password": ""
+      "password": "123456"
     },
     "query_limits": {
       "requests_per_minute": 180,
@@ -17,11 +17,34 @@
     }
   },
   "opcua": {
-    "endpoint_url": "opc.tcp://192.168.50.233:4840/",
+    "endpoint_url": "opc.tcp://127.0.0.1:4840/",
     "username": "",
     "heartbeat_node": "ns=6;s=::DataRev:uiHeartBeat",
     "poll_interval_ms": 500,
-    "nodes": []
+    "nodes": [
+      {
+        "name": "QueryWeb心跳",
+        "node_id": "ns=6;s=::DataRev:uiHeartBeat"
+      },
+      {
+        "name": "游标写回",
+        "node_id": "ns=6;s=::DataRev:diCursor"
+      },
+      {
+        "name": "开始时间写回",
+        "node_id": "ns=6;s=::DataRev:strStartTime"
+      },
+      {
+        "name": "SQL语句接收",
+        "node_id": "ns=6;s=::DataSQLAla:strSQLQuery"
+      },
+      {
+        "name": "Collector心跳",
+        "node_id": "ns=6;s=::AsGlobalPV:gDataSQLHeartBeat"
+      }
+    ],
+    "endpoint_ref": "arsim_cp1586",
+    "password": ""
   },
   "query_view": {
     "default_page_size": 10,
@@ -38,53 +61,132 @@
         "default_filters": [],
         "per_table": {},
         "per_group": {
-          "sensor_group_1": {
+          "data_alarm": {
             "columns": [
               {
-                "name": "collection_time",
-                "label_en": "collection_time",
-                "label_zh": "采集时间"
+                "name": "AlarmTime",
+                "label_en": "AlarmTime",
+                "label_zh": "报警时间"
               },
               {
-                "name": "rEC",
-                "label_en": "rEC(En)",
-                "label_zh": "第EC"
+                "name": "AlarmCode",
+                "label_en": "AlarmCode",
+                "label_zh": "报警编号"
               },
               {
-                "name": "rF10",
-                "label_en": "rF10",
-                "label_zh": "F10"
+                "name": "AlarmState",
+                "label_en": "AlarmState",
+                "label_zh": "报警状态"
               },
               {
-                "name": "rF11",
-                "label_en": "rF11",
-                "label_zh": "F11"
+                "name": "AlarmText",
+                "label_en": "AlarmText",
+                "label_zh": "报警文本"
               },
               {
-                "name": "rF12",
-                "label_en": "rF12",
-                "label_zh": "F12"
-              },
-              {
-                "name": "rF13",
-                "label_en": "rF13",
-                "label_zh": "F13"
-              },
-              {
-                "name": "rF14",
-                "label_en": "rF14",
-                "label_zh": "F14"
-              },
-              {
-                "name": "rF15",
-                "label_en": "rF15",
-                "label_zh": "F15"
+                "name": "BatchCode",
+                "label_en": "BatchCode",
+                "label_zh": "批次号"
               }
             ],
             "time_field": "collection_time",
+            "batch_field": "",
             "sort_by": "collection_time",
             "sort_dir": "desc",
-            "page_size": 10
+            "page_size": 50,
+            "query_conditions": [
+              {
+                "method": "eq",
+                "name": "报警状态",
+                "source_table": "dict_alarmstate",
+                "source_field": "value",
+                "bind_field": "AlarmState"
+              },
+              {
+                "method": "eq",
+                "name": "批次号",
+                "source_table": "data_batch",
+                "source_field": "BatchCode",
+                "bind_field": "BatchCode"
+              },
+              {
+                "method": "contains",
+                "name": "报警内容",
+                "source_table": "",
+                "source_field": "",
+                "bind_field": "AlarmText"
+              }
+            ]
+          },
+          "data_audit": {
+            "columns": [
+              {
+                "name": "AuditTime",
+                "label_en": "AuditTime",
+                "label_zh": "审计时间"
+              },
+              {
+                "name": "AuditOperator",
+                "label_en": "AuditOperator",
+                "label_zh": "操作员"
+              },
+              {
+                "name": "AuditText",
+                "label_en": "AuditText",
+                "label_zh": "审计内容"
+              },
+              {
+                "name": "BatchCode",
+                "label_en": "BatchCode",
+                "label_zh": "批次号"
+              }
+            ],
+            "time_field": "collection_time",
+            "batch_field": "",
+            "sort_by": "collection_time",
+            "sort_dir": "desc",
+            "page_size": 50,
+            "query_conditions": [
+              {
+                "method": "eq",
+                "name": "操作员",
+                "source_table": "dict_auditoperator",
+                "source_field": "value",
+                "bind_field": "AuditOperator"
+              }
+            ]
+          },
+          "data_product": {
+            "columns": [],
+            "time_field": "collection_time",
+            "batch_field": "",
+            "sort_by": "collection_time",
+            "sort_dir": "desc",
+            "page_size": 50
+          },
+          "data_recipe": {
+            "columns": [],
+            "time_field": "collection_time",
+            "batch_field": "",
+            "sort_by": "collection_time",
+            "sort_dir": "desc",
+            "page_size": 50
+          },
+          "data_batch": {
+            "columns": [],
+            "time_field": "collection_time",
+            "batch_field": "",
+            "sort_by": "collection_time",
+            "sort_dir": "desc",
+            "page_size": 50
+          },
+          "data_batchinfo": {
+            "columns": [],
+            "time_field": "collection_time",
+            "batch_field": "",
+            "sort_by": "collection_time",
+            "sort_dir": "desc",
+            "page_size": 50
           }
         }
       },
@@ -139,8 +241,12 @@
       }
     },
     "group_baselines": {
-      "sensor_group_1": "sensor_group_1_y2026_span1",
-      "sensor_group_2": "sensor_group_2_20260326"
+      "data_alarm": "data_alarm",
+      "data_audit": "data_audit",
+      "data_product": "data_product",
+      "data_recipe": "data_recipe",
+      "data_batch": "data_batch",
+      "data_batchinfo": "data_batchinfo"
     }
   },
   "plugins": {
@@ -148,13 +254,13 @@
       "general": {
         "title": "General Module",
         "view_name": "table",
-        "bind_group": "sensor_group_1",
+        "bind_group": "data_product",
         "page_size": 10,
         "pages": {
           "1": {
-            "title": "批次查询表",
+            "title": "生产数据查询表",
             "enabled": true,
-            "bind_group": "",
+            "bind_group": "data_product",
             "view_name": "table",
             "page_size": 50,
             "opcua_writeback": {
@@ -165,26 +271,33 @@
             }
           },
           "2": {
-            "title": "General Page 2",
+            "title": "报警查询",
             "enabled": true,
-            "bind_group": "sensor_group_2",
+            "bind_group": "data_alarm",
+            "view_name": "table",
+            "page_size": 10,
+            "sql_writeback": {
+              "enabled": true,
+              "node": "ns=6;s=::DataSQLAla:strSQLQuery",
+              "max_len": 500
+            }
+          },
+          "3": {
+            "title": "审计查询",
+            "enabled": true,
+            "bind_group": "data_audit",
             "view_name": "table",
             "page_size": 10
           },
-          "3": {
-            "title": "General Page 3",
-            "enabled": true,
-            "bind_group": "sensor_group_1"
-          },
           "4": {
-            "title": "General Page 4",
+            "title": "批次查询",
             "enabled": false,
-            "bind_group": "sensor_group_1"
+            "bind_group": "data_batch"
           },
           "5": {
-            "title": "General Page 5",
+            "title": "配方查询",
             "enabled": false,
-            "bind_group": "sensor_group_1"
+            "bind_group": "data_recipe"
           }
         }
       }

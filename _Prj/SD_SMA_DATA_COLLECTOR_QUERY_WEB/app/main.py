@@ -55,7 +55,10 @@ COMMON_ROOT = BASE_DIR.parent / "SD_SMA_COMMON"
 if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
+from sd_sma_common.opcua_manager import default_config_store as default_opcua_config_store
 from sd_sma_common.session_bridge import install_session_middleware
+from sd_sma_common.runtime_paths import resolve_data_root, runtime_path
+from sd_sma_common.database_settings import database_credentials_from_env
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
 
@@ -79,13 +82,10 @@ def _resolve_config_dir(env_name: str, default: Path) -> Path:
     if not raw:
         return default.resolve()
     value = raw.replace("${QUERY_WEB_ROOT}", str(BASE_DIR))
-    path = Path(os.path.expandvars(value))
-    if not path.is_absolute():
-        path = BASE_DIR / path
-    return path.resolve()
+    return runtime_path(value, service_root=BASE_DIR)
 
 
-CONFIG_DIR = _resolve_config_dir("SD_SMA_QUERY_WEB_CONFIG_DIR", BASE_DIR / "config")
+CONFIG_DIR = _resolve_config_dir("SD_SMA_QUERY_WEB_CONFIG_DIR", resolve_data_root() / "config/query_web")
 APP_SETTINGS_PATH = CONFIG_DIR / "app_settings.json"
 QUERY_VIEW_CONFIG_PATH = CONFIG_DIR / "query_view_config.json"
 PLUGIN_CONFIG_PATH = CONFIG_DIR / "plugins_config.json"
@@ -107,10 +107,7 @@ def _normalize_app_settings(data: dict[str, Any] | None) -> dict[str, Any]:
             "name": str(database.get("name", "") or ""),
             "host": str(database.get("host", "127.0.0.1") or "127.0.0.1"),
             "port": int(database.get("port", 3306) or 3306),
-            "username": str(database.get("username", "") or ""),
-            "password": str(database.get("password", "") or ""),
-            "password_configured": bool(database.get("password_configured", False)),
-            "clear_password": bool(database.get("clear_password", False)),
+            "launcher_managed": bool(database.get('launcher_managed')),
         },
         "query_limits": {
             "requests_per_minute": max(int(query_limits.get("requests_per_minute", 120) or 120), 0),
@@ -121,7 +118,9 @@ def _normalize_app_settings(data: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _load_app_settings() -> dict[str, Any]:
-    return _normalize_app_settings(config_store.get_app_settings())
+    settings = _normalize_app_settings(config_store.get_app_settings())
+    settings["database"].update(database_credentials_from_env())
+    return settings
 
 
 def _save_app_settings(data: dict[str, Any]) -> dict[str, Any]:
@@ -241,8 +240,8 @@ install_session_middleware(app, exempt=AUTH_EXEMPT_PATHS)
 
 def _raise_db_error(exc: Exception) -> None:
     detail = (
-        "数据库连接失败，请检查 "
-        "当前统一 config 中 app_settings.database 的 host/port/name/username/password 是否正确。"
+        "数据库连接失败。"
+        "请检查 Launcher 的数据库凭据和当前配置中的 host/port/name 是否正确。"
     )
     raise HTTPException(status_code=503, detail=f"{detail} 原因: {exc}") from exc
 
@@ -1234,6 +1233,20 @@ def check_database(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Database check failed: {exc}") from exc
 
 
+from sd_sma_common.database_control import require_database_controller, database_connection_status
+
+
+@app.get('/api/internal/database')
+def database_runtime(request: Request) -> dict:
+    require_database_controller(request)
+    result = database_connection_status(db.db_config)
+    try:
+        db.ping()
+    except Exception:
+        result['connected'] = False
+    return result
+
+
 @app.get("/api/config/app-settings")
 def get_app_settings() -> dict[str, Any]:
     return _normalize_app_settings(config_store.get_public_app_settings())
@@ -1296,11 +1309,12 @@ def get_config_profile() -> dict[str, Any]:
 
 
 @app.post("/api/config/profile")
-def save_config_profile(payload: dict[str, Any]) -> dict[str, Any]:
+async def save_config_profile(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         profile, prune = config_store.replace_active_profile(payload)
         _apply_runtime_settings(_load_app_settings())
         _clear_plugin_snapshots()
+        await opcua_client.close_pool()
         return {"status": "saved", "profile": profile, "prune": prune}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1829,9 +1843,9 @@ def set_group_baseline(payload: GroupBaselineUpdateRequest) -> dict[str, str]:
 
 
 @app.get("/api/config/query-conditions")
-def get_query_conditions(view_name: str) -> dict[str, Any]:
+def get_query_conditions(view_name: str, group: str) -> dict[str, Any]:
     try:
-        return cfg.describe_query_conditions(view_name)
+        return cfg.describe_query_conditions(view_name, group)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1858,9 +1872,9 @@ def save_query_conditions(payload: QueryConditionsUpdateRequest) -> dict[str, An
                     status_code=400,
                     detail=f"条件来源字段不存在于表 {source_table}: {source_field}",
                 )
-        saved = cfg.update_query_conditions(payload.view_name, conditions)
+        saved = cfg.update_query_conditions(payload.view_name, payload.group, conditions)
         _clear_plugin_snapshots()
-        return {"status": "saved", "view_name": payload.view_name, "conditions": saved}
+        return {"status": "saved", "view_name": payload.view_name, "group": payload.group, "conditions": saved}
     except HTTPException:
         raise
     except ValueError as exc:
@@ -2002,11 +2016,24 @@ def get_opcua_config() -> dict[str, Any]:
     return config_store.get_public_opcua_settings()
 
 
-async def _run_opcua_connection_check(
+@app.get("/api/config/opcua/central-endpoints")
+def get_central_opcua_endpoints() -> dict[str, Any]:
+    return default_opcua_config_store().list_public_endpoints()
+
+
+def _resolve_opcua_request_target(
+    endpoint_ref: str,
     endpoint_url: str,
     username: str,
     password: str,
-) -> dict[str, Any]:
+) -> tuple[str, str, str]:
+    ref = str(endpoint_ref or "").strip()
+    if ref:
+        central = default_opcua_config_store().get_endpoint(ref)
+        if central is None:
+            raise HTTPException(status_code=400, detail=f"未找到集中 OPC UA 端点: {ref}")
+        return central.endpoint_url, central.username, central.password
+
     endpoint = normalize_opcua_endpoint_url(endpoint_url)
     saved = config_store.get_opcua_settings()
     if not endpoint:
@@ -2015,8 +2042,23 @@ async def _run_opcua_connection_check(
         username = str(saved.get("username", "") or "")
     if not password:
         password = str(saved.get("password", "") or "")
+    return endpoint, username, password
 
-    result = await opcua_client.check_connection(endpoint, username, password)
+
+async def _run_opcua_connection_check(
+    endpoint_url: str,
+    username: str,
+    password: str,
+    *,
+    endpoint_ref: str = "",
+) -> dict[str, Any]:
+    endpoint, resolved_user, resolved_password = _resolve_opcua_request_target(
+        endpoint_ref,
+        endpoint_url,
+        username,
+        password,
+    )
+    result = await opcua_client.check_connection(endpoint, resolved_user, resolved_password)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=str(result.get("message", "OPC UA 连接失败")))
     return result
@@ -2024,16 +2066,12 @@ async def _run_opcua_connection_check(
 
 @app.post("/api/config/opcua/browse")
 async def browse_opcua_nodes(payload: OpcUaBrowseRequest) -> dict[str, Any]:
-    endpoint = normalize_opcua_endpoint_url(payload.endpoint_url)
-    username = payload.username
-    password = payload.password
-    saved = config_store.get_opcua_settings()
-    if not endpoint:
-        endpoint = normalize_opcua_endpoint_url(str(saved.get("endpoint_url", "") or ""))
-    if not username:
-        username = str(saved.get("username", "") or "")
-    if not password:
-        password = str(saved.get("password", "") or "")
+    endpoint, username, password = _resolve_opcua_request_target(
+        payload.endpoint_ref,
+        payload.endpoint_url,
+        payload.username,
+        payload.password,
+    )
     try:
         items = await opcua_client.browse_children(endpoint, payload.node_id, username, password)
     except ValueError as exc:
@@ -2051,8 +2089,11 @@ async def save_opcua_config(payload: OpcUaSettingsRequest) -> dict[str, Any]:
                 payload.endpoint_url,
                 payload.username,
                 payload.password,
+                endpoint_ref=payload.endpoint_ref,
             )
-        return config_store.save_opcua_settings(payload.model_dump(exclude={"test_only"}))
+        saved = config_store.save_opcua_settings(payload.model_dump(exclude={"test_only"}))
+        await opcua_client.close_pool()
+        return saved
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -2061,4 +2102,9 @@ async def save_opcua_config(payload: OpcUaSettingsRequest) -> dict[str, Any]:
 async def check_opcua_connection(request: Request, payload: OpcUaSettingsRequest | None = None) -> dict[str, Any]:
     _enforce_rate_limit(request)
     body = payload or OpcUaSettingsRequest()
-    return await _run_opcua_connection_check(body.endpoint_url, body.username, body.password)
+    return await _run_opcua_connection_check(
+        body.endpoint_url,
+        body.username,
+        body.password,
+        endpoint_ref=body.endpoint_ref,
+    )

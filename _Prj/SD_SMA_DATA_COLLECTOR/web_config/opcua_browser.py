@@ -1,10 +1,24 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from asyncua import Client
+COMMON_ROOT = Path(__file__).resolve().parents[2] / "SD_SMA_COMMON"
+if str(COMMON_ROOT) not in sys.path:
+    sys.path.insert(0, str(COMMON_ROOT))
+
+from sd_sma_common.opcua_manager import (
+    ClientFactory,
+    browse_node_children,
+    create_asyncua_client,
+    default_config_store,
+    normalize_opcua_endpoint_url,
+    read_node_metadata,
+    safe_disconnect,
+)
 
 
 @dataclass
@@ -14,18 +28,50 @@ class OpcUaConnectionInfo:
 
 
 class OpcUaBrowserService:
-    """Web 配置页使用的异步 OPC UA 浏览器。"""
+    """Web 配置页使用的异步 OPC UA 浏览器，复用 sd_sma_common.opcua_manager。"""
 
-    def __init__(self) -> None:
-        self._client: Client | None = None
+    def __init__(self, *, client_factory: ClientFactory = create_asyncua_client) -> None:
+        self._client: Any = None
         self._info = OpcUaConnectionInfo()
         self._lock = asyncio.Lock()
+        self._client_factory = client_factory
 
-    async def connect(self, host: str, port: int) -> dict[str, Any]:
-        server_url = f"opc.tcp://{host}:{port}"
+    async def connect(
+        self,
+        host: str = "",
+        port: int = 4840,
+        *,
+        username: str = "",
+        password: str = "",
+        endpoint_ref: str | None = None,
+    ) -> dict[str, Any]:
+        raw_host = str(host or "").strip()
+        fallback_url = f"opc.tcp://{raw_host}:{port}" if raw_host else ""
+        if endpoint_ref or not fallback_url:
+            resolved = default_config_store().resolve_endpoint(
+                endpoint_ref,
+                fallback_url=fallback_url,
+                fallback_username=username,
+                fallback_password=password,
+            )
+            server_url = resolved.endpoint_url
+            effective_user = resolved.username
+            effective_password = resolved.password
+            timeout_s = resolved.timeout_s
+        else:
+            server_url = normalize_opcua_endpoint_url(fallback_url) or fallback_url
+            effective_user = username
+            effective_password = password
+            timeout_s = 4.0
+
         async with self._lock:
             await self._disconnect_unlocked()
-            client = Client(server_url, timeout=4)
+            client = self._client_factory(
+                server_url,
+                username=effective_user,
+                password=effective_password,
+                timeout_s=timeout_s,
+            )
             await client.connect()
             self._client = client
             self._info = OpcUaConnectionInfo(server_url=server_url, connected=True)
@@ -36,13 +82,10 @@ class OpcUaBrowserService:
             await self._disconnect_unlocked()
 
     async def _disconnect_unlocked(self) -> None:
-        if self._client is not None:
-            try:
-                await self._client.disconnect()
-            except Exception:
-                pass
+        client = self._client
         self._client = None
         self._info.connected = False
+        await safe_disconnect(client)
 
     def status(self) -> dict[str, Any]:
         return {
@@ -50,53 +93,15 @@ class OpcUaBrowserService:
             "server_url": self._info.server_url,
         }
 
-    def _require_client(self) -> Client:
+    def _require_client(self) -> Any:
         if self._client is None or not self._info.connected:
             raise ValueError("OPC UA 未连接，请先执行连接")
         return self._client
 
     async def browse(self, node_id: str | None = None) -> list[dict[str, Any]]:
         client = self._require_client()
-        node = client.get_root_node() if not node_id else client.get_node(node_id)
-        children = await node.get_children()
-        rows: list[dict[str, Any]] = []
-        for child in children:
-            try:
-                display_name = (await child.read_display_name()).Text
-            except Exception:
-                display_name = str(child)
-            try:
-                node_class = (await child.read_node_class()).name
-            except Exception:
-                node_class = "Unknown"
-            try:
-                has_children = bool(await child.get_children())
-            except Exception:
-                has_children = False
-            rows.append(
-                {
-                    "node_id": child.nodeid.to_string(),
-                    "display_name": display_name,
-                    "node_class": node_class,
-                    "has_children": has_children,
-                }
-            )
-        return rows
+        return await browse_node_children(client, node_id=node_id, check_grandchildren=True)
 
     async def node_meta(self, node_id: str) -> dict[str, Any]:
         client = self._require_client()
-        node = client.get_node(node_id)
-        meta: dict[str, Any] = {"node_id": node_id}
-        try:
-            meta["display_name"] = (await node.read_display_name()).Text
-        except Exception:
-            meta["display_name"] = node_id
-        try:
-            meta["datatype"] = str(await node.read_data_type_as_variant_type())
-        except Exception:
-            meta["datatype"] = "Unknown"
-        try:
-            meta["access_level"] = [str(item) for item in await node.get_access_level()]
-        except Exception:
-            meta["access_level"] = []
-        return meta
+        return await read_node_metadata(client, node_id)

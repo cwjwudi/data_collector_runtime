@@ -102,10 +102,16 @@ class Communication:
     type: str  # 目前只支持 "opcua"
     host: str = "127.0.0.1"
     port: int = 4840
-    
+    username: str = ""
+    password: str = ""
+    endpoint_ref: Optional[str] = None
+    endpoint_url: Optional[str] = None
+
     @property
     def server_url(self) -> str:
         """获取完整的服务器URL"""
+        if self.endpoint_url:
+            return self.endpoint_url
         return f"opc.tcp://{self.host}:{self.port}"
 
 
