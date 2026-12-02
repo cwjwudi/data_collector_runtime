@@ -15,6 +15,9 @@ def main():
     portable = (builder.parent / 'build_portable_package.ps1').read_text(encoding='utf-8-sig')
     assert '"launcher_database.py"' in source and '"launcher_database.py"' in portable
     assert '--include-package=sqlite3' in source
+    assert '--include-package=asyncua' in source
+    requirements = (builder.parent.parent / 'requirements-unified.txt').read_text(encoding='utf-8-sig')
+    assert 'opcua==' not in requirements and 'asyncua' in requirements
     probe = source[source.index("function Ensure-Nuitka {"):source.index("function Resolve-InnoSetup {")]
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

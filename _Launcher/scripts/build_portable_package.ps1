@@ -447,7 +447,6 @@ Copy-Item -LiteralPath (Join-Path $LauncherDir "launcher_settings.py") -Destinat
 Copy-Item -LiteralPath (Join-Path $LauncherDir "static") -Destination $PackageLauncher -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "launcher_config.json") -Destination $PackageLauncher -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "requirements-unified.txt") -Destination $PackageLauncher -Force
-Copy-Item -LiteralPath (Join-Path $LauncherDir "licenses") -Destination $PackageLauncher -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "start.bat") -Destination $PackageLauncher -Force
 Copy-Item -LiteralPath (Join-Path $LauncherDir "stop.bat") -Destination $PackageLauncher -Force
 

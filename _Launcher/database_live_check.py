@@ -1,6 +1,7 @@
 """Opt-in real switch acceptance on owned temporary instances; never uses existing database services."""
 import argparse
-from contextlib import ExitStack
+import asyncio
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,6 @@ import urllib.request
 
 import psutil
 import pymysql
-from opcua import Server
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / '_Prj/SD_SMA_COMMON'), str(ROOT / '_Prj/SD_SMA_DB_ADMIN'),
@@ -32,6 +32,51 @@ def free_port():
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         return sock.getsockname()[1]
+
+
+@contextmanager
+def simulated_opcua_server(namespace_uri: str, variable_name: str, initial_value: str):
+    """Run an in-process asyncua.Server in a background thread and yield (port, node_id)."""
+    from asyncua import Server
+
+    port = free_port()
+    ready = threading.Event()
+    stop_signal: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+    result: dict[str, object] = {}
+
+    async def _serve() -> None:
+        server = Server()
+        await server.init()
+        server.set_endpoint(f'opc.tcp://127.0.0.1:{port}')
+        ns = await server.register_namespace(namespace_uri)
+        node = await server.nodes.objects.add_variable(ns, variable_name, initial_value)
+        stop_event = asyncio.Event()
+        stop_signal.append((asyncio.get_running_loop(), stop_event))
+        async with server:
+            result['node_id'] = node.nodeid.to_string()
+            ready.set()
+            await stop_event.wait()
+
+    def _runner() -> None:
+        try:
+            asyncio.run(_serve())
+        except BaseException as exc:
+            result['error'] = exc
+            ready.set()
+
+    thread = threading.Thread(target=_runner, daemon=True)
+    thread.start()
+    if not ready.wait(timeout=15):
+        raise TimeoutError('Simulated asyncua server did not start in time')
+    if 'error' in result:
+        raise result['error']
+    try:
+        yield port, str(result['node_id'])
+    finally:
+        if stop_signal:
+            loop, stop_event = stop_signal[0]
+            loop.call_soon_threadsafe(stop_event.set)
+        thread.join(timeout=10)
 
 
 def call(port, path, body=None):
@@ -72,13 +117,9 @@ def run(maria_home, mysql_home):
         for source in [*(maria_bin.glob('*.dll')), maria_bin / 'mariadb.exe', maria_bin / 'mariadb-dump.exe']:
             shutil.copy2(source, tools / source.name)
         data = package / 'data'
-        plc = Server()
-        plc_port = free_port()
-        plc.set_endpoint(f'opc.tcp://127.0.0.1:{plc_port}')
-        namespace = plc.register_namespace('sd-sma-isolated-switch-check')
-        value_node = plc.get_objects_node().add_variable(namespace, 'Value', 'source_b')
-        plc.start()
-        stack.callback(plc.stop)
+        plc_port, value_node_id = stack.enter_context(
+            simulated_opcua_server('sd-sma-isolated-switch-check', 'Value', 'source_b')
+        )
         password = secrets.token_urlsafe(24)
         for admin, name in ((maria_admin, 'external_b'), (mysql_admin, 'external_a')):
             with admin.cursor() as cursor:
@@ -117,7 +158,7 @@ def run(maria_home, mysql_home):
         collector_dir = data / 'config/collector'
         collector_dir.mkdir(parents=True)
         collector_config = dict(
-            points=[dict(name='Value', path=value_node.nodeid.to_string(), description='test-only')],
+            points=[dict(name='Value', path=value_node_id, description='test-only')],
             groups=[dict(name='Data_Switch', interval_seconds=0.1, trigger='time', description='test-only',
                          data_points=['Value'], batch_insert_size=100, partition_interval_years=0)],
             communications=[dict(name='plc', type='opcua', host='127.0.0.1', port=plc_port)],

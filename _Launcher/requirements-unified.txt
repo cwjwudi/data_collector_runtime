@@ -9,7 +9,6 @@ pydantic
 sqlalchemy==2.0.25
 pymysql==1.1.0
 python-multipart==0.0.9
-opcua==0.98.13
 asyncua>=2,<3
 psutil>=5.9,<8
 cryptography

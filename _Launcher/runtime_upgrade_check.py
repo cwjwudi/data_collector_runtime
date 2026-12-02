@@ -211,9 +211,8 @@ def check_mariadb_migration(package: Path, root: Path):
 
 def check_package(package: Path, root: Path):
     """Exercise the actual bytecode payload and Launcher without registering machine services."""
-    from database_live_check import call, free_port
+    from database_live_check import call, free_port, simulated_opcua_server
     from launcher_security import LauncherSecurityStore
-    from opcua import Server
 
     data = root / 'SmartData'
     temp = data / 'runtime/temp'
@@ -243,13 +242,7 @@ def check_package(package: Path, root: Path):
     config_path = data / 'launcher-fixture.json'
     config_path.write_text(json.dumps(config), encoding='utf-8')
 
-    plc = Server()
-    plc_port = free_port()
-    plc.set_endpoint(f'opc.tcp://127.0.0.1:{plc_port}')
-    namespace = plc.register_namespace('runtime-upgrade-check')
-    value = plc.get_objects_node().add_variable(namespace, 'Value', 'retained')
-    plc.start()
-    try:
+    with simulated_opcua_server('runtime-upgrade-check', 'Value', 'retained') as (plc_port, value_node_id):
         with (root / 'launcher.log').open('wb') as log:
             process = subprocess.Popen([launcher, '--config', config_path, '--no-browser'], env=env, cwd=root,
                                        stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -267,7 +260,7 @@ def check_package(package: Path, root: Path):
                 raise AssertionError((root / 'launcher.log').read_text(encoding='utf-8', errors='replace'))
             assert not list((data / 'runtime/queue').glob('*.db'))
             payload = dict(
-                points=[dict(name='Value', path=value.nodeid.to_string(), datatype='string', description='fixture')],
+                points=[dict(name='Value', path=value_node_id, datatype='string', description='fixture')],
                 groups=[dict(name='Data_Runtime', interval_seconds=.1, trigger='time', description='fixture',
                              data_points=['Value'], batch_insert_size=100, partition_interval_years=0)],
                 communications=[dict(name='plc', type='opcua', host='127.0.0.1', port=plc_port)],
@@ -301,8 +294,6 @@ def check_package(package: Path, root: Path):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=10)
-    finally:
-        plc.stop()
     print('PASS package: four services, OPC UA capture, config write/export, SQLite drain and identical program hashes')
 
 

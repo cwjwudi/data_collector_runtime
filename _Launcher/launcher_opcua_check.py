@@ -141,6 +141,20 @@ def check_launcher_opcua_api() -> None:
         test_fail = client.post("/api/launcher/opcua/endpoints/plc_backup/test")
         assert test_fail.status_code == 400
 
+        # Unexpected runtime error in check_connection must map cleanly to HTTP 400.
+        original_check = manager.check_connection
+
+        async def _boom(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("simulated runtime error")
+
+        manager.check_connection = _boom  # type: ignore[method-assign]
+        try:
+            test_err = client.post("/api/launcher/opcua/endpoints/arsim_cp1586/test")
+            assert test_err.status_code == 400
+            assert "simulated runtime error" in test_err.json().get("detail", "")
+        finally:
+            manager.check_connection = original_check  # type: ignore[method-assign]
+
         sw = client.put("/api/launcher/opcua/default", json={"name": "plc_backup"})
         assert sw.status_code == 200 and sw.json()["default_endpoint"] == "plc_backup"
         assert supervisor.restarted[-1] == ["collector_web", "query_web"]

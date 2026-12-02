@@ -383,12 +383,15 @@ def create_management_app(
         endpoint = _opcua_store().get_endpoint(name)
         if endpoint is None:
             raise HTTPException(404, "OPC UA 端点不存在")
-        result = await _opcua_manager().check_connection(
-            endpoint.endpoint_url,
-            username=endpoint.username,
-            password=endpoint.password,
-            timeout_s=endpoint.timeout_s,
-        )
+        try:
+            result = await _opcua_manager().check_connection(
+                endpoint.endpoint_url,
+                username=endpoint.username,
+                password=endpoint.password,
+                timeout_s=endpoint.timeout_s,
+            )
+        except Exception as exc:
+            raise HTTPException(400, f"OPC UA 连接测试失败: {exc}") from exc
         if not result.get("ok"):
             raise HTTPException(400, str(result.get("message") or "OPC UA 连接失败"))
         return result
