@@ -90,17 +90,33 @@
     return quickButtons.find((id) => document.getElementById(id)?.classList.contains("active")) || "";
   }
 
+  const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+  let lastRenderedTable = null;
+
+  function formatCellValue(value) {
+    if (value == null) return "";
+    const text = String(value);
+    if (ISO_DATETIME_RE.test(text) && typeof SdI18n !== "undefined" && typeof SdI18n.formatDateTime === "function") {
+      return SdI18n.formatDateTime(text);
+    }
+    return text;
+  }
+
   function formatClock(value) {
     const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
     if (!match) return "";
-    return `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}:${match[6] || "00"}`;
+    const iso = `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}:${match[6] || "00"}`;
+    if (typeof SdI18n !== "undefined" && typeof SdI18n.formatDateTime === "function") {
+      return SdI18n.formatDateTime(iso);
+    }
+    return iso;
   }
 
   function syncTimeDisplays() {
     for (const [inputId, displayId] of [["startDate", "startTimeDisplay"], ["endDate", "endTimeDisplay"]]) {
       const text = formatClock(document.getElementById(inputId).value);
       const display = document.getElementById(displayId);
-      display.textContent = text || "未设置";
+      display.textContent = text || SdI18n.t('specialized.time.unset');
       display.classList.toggle("is-empty", !text);
     }
   }
@@ -132,7 +148,11 @@
       valueSelect.value = preferredValue || "";
       return;
     }
-    valueSelect.innerHTML = '<option value="">请选择</option>';
+    valueSelect.innerHTML = '';
+    const placeholderOpt = document.createElement("option");
+    placeholderOpt.value = "";
+    placeholderOpt.textContent = SdI18n.t('query.condition.valuePlaceholder');
+    valueSelect.appendChild(placeholderOpt);
     valueSelect.disabled = advancedOpcuaMode || !name;
     if (!name || advancedOpcuaMode) return;
     const data = await fetchJson(
@@ -153,7 +173,11 @@
 
   async function loadQueryConditions(preferredName, preferredValue) {
     const select = document.getElementById("queryCondition");
-    select.innerHTML = '<option value="">不附加</option>';
+    select.innerHTML = '';
+    const noneOpt = document.createElement("option");
+    noneOpt.value = "";
+    noneOpt.textContent = SdI18n.t('query.condition.none');
+    select.appendChild(noneOpt);
     currentQueryConditions = [];
     if (advancedOpcuaMode || !currentBinding?.view_name || !currentBinding?.resolved_group) {
       updateConditionControls();
@@ -218,8 +242,8 @@
     document.getElementById("pageNumber").value = String(currentPage);
     document.getElementById("totalPageCount").textContent = totalKnown ? String(totalPages) : "—";
     document.getElementById("recordSummary").textContent = totalKnown
-      ? `共 ${totalRecords} 条`
-      : "总数统计中";
+      ? SdI18n.t('specialized.records.total', { total: totalRecords })
+      : SdI18n.t('specialized.records.counting');
     document.getElementById("btnPrevPage").disabled = queryBusy || currentPage <= 1;
     document.getElementById("btnNextPage").disabled = queryBusy || (advancedOpcuaMode
       ? currentPage >= totalPages
@@ -227,6 +251,7 @@
   }
 
   function renderTable(columns, displayColumns, rows) {
+    lastRenderedTable = { columns, displayColumns, rows };
     const table = document.getElementById("resultTable");
     table.innerHTML = "";
     const displayMap = {};
@@ -258,7 +283,7 @@
       });
       for (const column of columns || []) {
         const td = document.createElement("td");
-        td.textContent = row[column] == null ? "" : String(row[column]);
+        td.textContent = formatCellValue(row[column]);
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
@@ -314,10 +339,10 @@
     context.startTime = document.getElementById("startDate").value;
     context.endTime = document.getElementById("endDate").value;
     if (Boolean(context.startTime) !== Boolean(context.endTime)) {
-      throw new Error("开始时间和结束时间需要同时填写，或同时留空");
+      throw new Error(SdI18n.t('query.js.timePartial'));
     }
     if (context.startTime && context.endTime && new Date(context.startTime).getTime() > new Date(context.endTime).getTime()) {
-      throw new Error("开始时间不能大于结束时间");
+      throw new Error(SdI18n.t('query.js.timeOrder'));
     }
     context.conditionName = document.getElementById("queryCondition").value || "";
     context.conditionValue = document.getElementById("queryConditionValue").value || "";
@@ -427,7 +452,7 @@
     currentPage = Math.min(Math.max(Number(state.page || 1), 1), totalPages);
     const warnings = [...(state.warnings || [])];
     if (advancedOpcuaMode && state.has_snapshot === false) {
-      warnings.push("尚未建立查询快照，请先点击查询");
+      warnings.push(SdI18n.t('specialized.snapshot.missing'));
     }
     updatePagerMeta(warnings);
     savePluginState();
@@ -477,7 +502,7 @@
     for (const table of tables) {
       const option = document.createElement("option");
       option.value = table;
-      option.textContent = schema.table_kinds?.[table] === "fixed" ? `${table}（固定表）` : table;
+      option.textContent = schema.table_kinds?.[table] === "fixed" ? SdI18n.t('query.js.fixedTable', { table }) : table;
       selector.appendChild(option);
     }
     if (!tables.length && defaultTable) {
@@ -492,9 +517,35 @@
     if (preferred) selector.value = preferred;
   }
 
+  function refreshDynamicI18n() {
+    syncTimeDisplays();
+    timeRangePicker?.refresh();
+    updatePagerMeta();
+    const condSel = document.getElementById("queryCondition");
+    if (condSel && condSel.options && condSel.options[0] && condSel.options[0].value === "") {
+      condSel.options[0].textContent = SdI18n.t('query.condition.none');
+    }
+    const valEl = document.getElementById("queryConditionValue");
+    if (valEl) {
+      if (valEl.tagName === "INPUT") {
+        valEl.placeholder = SdI18n.t('query.condition.keyword');
+        valEl.setAttribute("aria-label", SdI18n.t('query.condition.keyword'));
+      } else if (valEl.options && valEl.options[0] && valEl.options[0].value === "") {
+        valEl.options[0].textContent = SdI18n.t('query.condition.valuePlaceholder');
+      }
+    }
+    if (currentBinding) {
+      const currentTable = document.getElementById("tableSelector").value;
+      populateTables(currentTable);
+    }
+    if (lastRenderedTable) {
+      renderTable(lastRenderedTable.columns, lastRenderedTable.displayColumns, lastRenderedTable.rows);
+    }
+  }
+
   async function run() {
     activePluginKey = getPluginKeyFromPath();
-    if (!activePluginKey) throw new Error("无法识别插件路径");
+    if (!activePluginKey) throw new Error(SdI18n.t('specialized.error.invalidPath'));
     pluginStateKey = `sd_sma_plugin_state_${activePluginKey}`;
     timeRangePicker = window.TouchTimeRange.attach({
       idPrefix: "plugin-time",
@@ -503,6 +554,9 @@
       triggerId: "btnPreciseTime",
       summaryId: "pluginTimeSummary",
     });
+    if (typeof SdI18n !== "undefined" && typeof SdI18n.onChange === "function") {
+      SdI18n.onChange(refreshDynamicI18n);
+    }
     currentBinding = await fetchJson(`/api/plugins/resolve/${encodeURIComponent(activePluginKey)}`);
     advancedOpcuaMode = isAdvancedTableListWriteback(currentBinding);
     const saved = loadPluginState();

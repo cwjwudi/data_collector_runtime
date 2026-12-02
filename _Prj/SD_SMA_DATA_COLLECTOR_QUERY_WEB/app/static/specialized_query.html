@@ -336,31 +336,31 @@
   <div id="app" class="root">
     <div class="toolbar">
       <div id="pluginTimePanel" class="query-head">
-        <span class="time-label time-label-start">开始时间</span>
-        <button type="button" id="startTimeDisplay" class="time-display is-empty">未设置</button>
+        <span class="time-label time-label-start" data-i18n="query.time.start">开始时间</span>
+        <button type="button" id="startTimeDisplay" class="time-display is-empty" data-i18n="specialized.time.unset">未设置</button>
         <div class="preset-row">
-          <button type="button" id="btnRange15Min">最近15分钟</button>
-          <button type="button" id="btnRange1H">最近1小时</button>
-          <button type="button" id="btnRange8H">最近8小时</button>
-          <button type="button" id="btnRangeToday">今天</button>
-          <button type="button" id="btnRangeYesterday">昨天</button>
-          <button type="button" id="btnRange1W">最近1周</button>
+          <button type="button" id="btnRange15Min" data-i18n="query.range.15m">最近15分钟</button>
+          <button type="button" id="btnRange1H" data-i18n="query.range.1h">最近1小时</button>
+          <button type="button" id="btnRange8H" data-i18n="query.range.8h">最近8小时</button>
+          <button type="button" id="btnRangeToday" data-i18n="query.range.today">今天</button>
+          <button type="button" id="btnRangeYesterday" data-i18n="query.range.yesterday">昨天</button>
+          <button type="button" id="btnRange1W" data-i18n="query.range.1w">最近1周</button>
         </div>
-        <span class="time-label time-label-end">结束时间</span>
-        <button type="button" id="endTimeDisplay" class="time-display is-empty">未设置</button>
+        <span class="time-label time-label-end" data-i18n="query.time.end">结束时间</span>
+        <button type="button" id="endTimeDisplay" class="time-display is-empty" data-i18n="specialized.time.unset">未设置</button>
         <div class="filter-row">
-          <label for="queryCondition">筛选</label>
-          <select id="queryCondition"><option value="">不附加</option></select>
-          <label for="queryConditionValue">内容</label>
-          <select id="queryConditionValue" disabled><option value="">请选择</option></select>
+          <label for="queryCondition" data-i18n="specialized.filter.label">筛选</label>
+          <select id="queryCondition"><option value="" data-i18n="query.condition.none">不附加</option></select>
+          <label for="queryConditionValue" data-i18n="specialized.filter.value">内容</label>
+          <select id="queryConditionValue" disabled><option value="" data-i18n="query.condition.valuePlaceholder">请选择</option></select>
           <button type="button" id="btnGo" data-i18n="specialized.query.button">查询</button>
         </div>
         <span class="export-slot" aria-hidden="true"></span>
         <div class="touch-time-anchor">
           <input id="startDate" class="touch-time-value-input" type="hidden" />
           <input id="endDate" class="touch-time-value-input" type="hidden" />
-          <span id="pluginTimeSummary" class="meta touch-time-inline-summary is-empty" aria-live="polite">尚未设置时间范围</span>
-          <button type="button" id="btnPreciseTime">精确时间</button>
+          <span id="pluginTimeSummary" class="meta touch-time-inline-summary is-empty" aria-live="polite" data-i18n="query.time.empty">尚未设置时间范围</span>
+          <button type="button" id="btnPreciseTime" data-i18n="query.range.precise">精确时间</button>
           <select id="tableSelector" hidden></select>
         </div>
       </div>
@@ -369,17 +369,17 @@
       <table id="resultTable"></table>
     </div>
     <div class="pager">
-      <button id="btnPrevPage">上一页</button>
-      <button id="btnNextPage">下一页</button>
-      <span class="pageText">第</span><input id="pageNumber" class="pageInput" type="number" min="1" value="1" readonly />
-      <span class="pageText">/ <strong id="totalPageCount" class="pageTotal">—</strong> 页</span>
-      <span id="recordSummary" class="pageText recordSummary" aria-live="polite">总数统计中</span>
+      <button id="btnPrevPage" data-i18n="query.btn.prev">上一页</button>
+      <button id="btnNextPage" data-i18n="query.btn.next">下一页</button>
+      <span class="pageText" data-i18n="query.page.prefix">第</span><input id="pageNumber" class="pageInput" type="number" min="1" value="1" readonly />
+      <span class="pageText">/ <strong id="totalPageCount" class="pageTotal">—</strong> <span data-i18n="query.page.suffix">页</span></span>
+      <span id="recordSummary" class="pageText recordSummary" aria-live="polite" data-i18n="specialized.records.counting">总数统计中</span>
       <div id="meta" class="meta" role="status" aria-live="polite"></div>
     </div>
   </div>
-  <script src="/common/zh.js?v=20261105_02"></script>
-  <script src="/common/i18n.js?v=20261020_03"></script>
-  <script src="/static/touch_time_range.js?v=20261029_04"></script>
-  <script src="/static/specialized_query.js?v=20261028_03"></script>
+  <script src="/common/zh.js?v=20261202_01"></script>
+  <script src="/common/i18n.js?v=20261202_01"></script>
+  <script src="/static/touch_time_range.js?v=20261202_01"></script>
+  <script src="/static/specialized_query.js?v=20261202_01"></script>
 </body>
 </html>

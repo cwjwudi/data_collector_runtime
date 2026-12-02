@@ -43,7 +43,7 @@ with TemporaryDirectory() as temp:
 # Execute the actual helper against native, single-use Fetch Response bodies.
 source = (ROOT / "_Launcher/static/app.js").read_text(encoding="utf-8")
 helper = source[source.index("async function api("):source.index("function toast(")]
-script = helper + r"""
+script = "global.SdI18n={t:(key,v)=>key+(v?JSON.stringify(v):'')};\n" + helper + r"""
 (async()=>{
   const assert=require('node:assert/strict');
   global.fetch=async()=>new Response(JSON.stringify({ok:true}),{status:200});
@@ -76,7 +76,7 @@ const context=vm.createContext({
   $:id=>{assert.ok(id in elements,id);return elements[id];},
   state:{credentials:[],status:{services:[]}},window:{location:{protocol:'http:',hostname:'localhost'}},
   document:{createElement:()=>({textContent:''}),querySelectorAll:()=>[elements.lockButton]},Option:class {constructor(text,value){this.text=text;this.value=value;}},
-  SdI18n:{t:(key,values)=>key+(values?JSON.stringify(values):'')},toast(){},ensureAdmin:async()=>true,confirmAction:async()=>true,refreshStatus:async()=>{},
+  SdI18n:{t:(key,values)=>key+(values?JSON.stringify(values):''),onChange(){}},toast(){},ensureAdmin:async()=>true,confirmAction:async()=>true,refreshStatus:async()=>{},
   updateLockButton(){},renderSecurityState(){},closePinDialog(){},
   showPage:async name=>{openedPage=name;await vm.runInContext('loadDatabaseManagement()',context);},
   api:async(url,options={})=>{

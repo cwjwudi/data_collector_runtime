@@ -130,7 +130,7 @@ const saved = {engine: 'mysql', host: '127.0.0.1', port: 3306, username: 'root',
 const window = {localStorage: {getItem: () => stored, setItem: (key, value) => {stored = value;}}};
 const context = vm.createContext({
   document: {getElementById: element}, window,
-  SdI18n: {t: key => key},
+  SdI18n: {t: key => key, onChange() {}, formatDate: v => String(v || ''), formatDateTime: v => String(v || '')},
   fetch: async (url, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : null;
     requests.push({url, body});
@@ -181,7 +181,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   await vm.runInContext('init()', context);
   assert.equal(element('connectionPanel').hidden, true);
   let storage = {managed: true, available: true, version: '11.4.13', size_bytes: 1024, free_bytes: 4096};
-  const storageContext = vm.createContext({document: {getElementById: element}, SdI18n: {t: key => key},
+  const storageContext = vm.createContext({document: {getElementById: element}, SdI18n: {t: key => key, onChange() {}, formatDate: v => String(v || ''), formatDateTime: v => String(v || '')},
     fetch: async () => ({ok: true, json: async () => storage})});
   vm.runInContext(fs.readFileSync(root + '/storage.js', 'utf8'), storageContext);
   await vm.runInContext('refreshManagedStorage()', storageContext);
@@ -199,7 +199,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   await vm.runInContext('refreshManagedStorage()', storageContext);
   assert.equal(element('managedStorageStatus').textContent, 'dbStorage.status.requestFailed');
   assert.equal(element('refreshManagedStorage').disabled, false);
-  const adminContext = vm.createContext({document: {getElementById: element}, window, SdI18n: {t: key => key}});
+  const adminContext = vm.createContext({document: {getElementById: element}, window, SdI18n: {t: key => key, onChange() {}, formatDate: v => String(v || ''), formatDateTime: v => String(v || '')}});
   vm.runInContext(admin.replace(/init\(\)\.catch\([^\n]+\);\s*$/, ''), adminContext);
   vm.runInContext('loadSavedState()', adminContext);
   assert.ok(!stored.includes('old-browser-secret'));

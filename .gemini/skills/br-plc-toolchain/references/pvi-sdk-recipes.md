@@ -2,7 +2,7 @@
 
 Use the public `PviClient` SDK when a workflow requires multi-step closed-loop orchestration (*write command -> wait condition -> staged high-density tracing -> transition assertions*), >128 variable reads, or automated regression scripts.
 
-Run scripts with the toolchain's interpreter `<TOOLCHAIN_ROOT>\.venv\Scripts\python.exe` (with `PYTHONPATH=<TOOLCHAIN_ROOT>\src` if not editable-installed; see `references/local-toolchain.md`).
+Run scripts with the toolchain's `.venv/Scripts/python.exe` (with `PYTHONPATH=<TOOLCHAIN_ROOT>\src` if not editable-installed; see `references/local-toolchain.md` in downstream projects).
 
 ## Standard Closed-Loop Template
 

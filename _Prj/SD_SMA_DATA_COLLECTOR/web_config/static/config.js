@@ -17,38 +17,48 @@ const confirmModalMessage = document.getElementById("confirm-modal-message");
 const confirmModalCancel = document.getElementById("confirm-modal-cancel");
 const confirmModalConfirm = document.getElementById("confirm-modal-confirm");
 
+const t = (key, params) => (window.SdI18n ? window.SdI18n.t(key, params) : key);
+
 let currentConfig = createDefaultConfig();
 let currentFilename = "";
 let centralOpcuaData = { default_endpoint: "", endpoints: {} };
 let selectedBrowserEndpointRef = "";
 let multiSelectModal = null;
 let groupConfigModal = null;
+let opcuaStatusState = { state: "idle", url: "" };
+let lastResultState = null;
+let configFilesEmpty = false;
 const PAGE_STATE_KEY = "sd_sma_collector_web_state_v1";
 const ALLOWED_DATATYPES = ["bool", "int", "float", "string", "datetime"];
-const FIXED_INDEX_COLUMN_OPTIONS = [
-  { value: "collection_time", label: "collection_time（固定采集时间）" },
-  { value: "is_backfill", label: "is_backfill（固定补采标记）" },
-  { value: "created_at", label: "created_at（固定创建时间）" },
-];
+function getFixedIndexColumnOptions() {
+  return [
+    { value: "collection_time", label: t("collector.config.fixedColCollectionTime") },
+    { value: "is_backfill", label: t("collector.config.fixedColIsBackfill") },
+    { value: "created_at", label: t("collector.config.fixedColCreatedAt") },
+  ];
+}
 // ponytail: 临时锁死分表间隔。值为 0 时不可改；已有 1..10 只保留当前值并允许改成不分表。
 // 恢复可选年份时，把 1..10 加回 partitionIntervalYearOptions，并去掉下方 disabled 判断。
 function partitionIntervalYearOptions(currentYears) {
   const current = String(currentYears);
+  const noPartLabel = t("collector.config.noPartition");
   if (current === "0") {
-    return [{ value: "0", label: "不分表" }];
+    return [{ value: "0", label: noPartLabel }];
   }
   return [
-    { value: "0", label: "不分表" },
+    { value: "0", label: noPartLabel },
     { value: current, label: current },
   ];
 }
-const TRIGGER_SOURCE_OPTIONS = [
-  { value: "subscription", label: "订阅（推荐）" },
-  ...Array.from({ length: 10 }, (_, i) => {
-    const seconds = i + 1;
-    return { value: String(seconds), label: `${seconds} 秒轮询` };
-  }),
-];
+function getTriggerSourceOptions() {
+  return [
+    { value: "subscription", label: t("collector.config.triggerSubscription") },
+    ...Array.from({ length: 10 }, (_, i) => {
+      const seconds = i + 1;
+      return { value: String(seconds), label: t("collector.config.triggerPollSeconds", { seconds }) };
+    }),
+  ];
+}
 
 function getTriggerSourceValue(group) {
   if (group.trigger_mode === "subscription" || group.trigger_interval_seconds === "subscription") {
@@ -202,15 +212,27 @@ async function api(path, options = {}) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.detail || `请求失败: ${response.status}`);
+    throw new Error(data.detail || t("collector.common.requestFailed", { status: response.status }));
   }
   return data;
 }
 
-function setResult(text, kind = "") {
+function setResult(text, kind = "", state = null) {
   resultEl.textContent = text;
-  const inferredKind = kind || (/失败|错误|不存在|不能为空|重复|不可|没有可/.test(String(text)) ? "error" : "success");
+  const inferredKind =
+    kind ||
+    (/失败|错误|不存在|不能为空|重复|不可|没有可|\bfail(?:ed|ure)?\b|\berror\b|\bnot found\b|\brequired\b|\bempty\b|\bduplicate\b|\bcannot\b/i.test(
+      String(text)
+    )
+      ? "error"
+      : "success");
   resultEl.className = `action-result ${inferredKind}`;
+  lastResultState = state || { raw: text, kind: inferredKind };
+}
+
+function setResultKey(key, params = {}, kind = "") {
+  const text = t(key, params);
+  setResult(text, kind, { key, params, kind });
 }
 
 function getCurrentConfigFileNames() {
@@ -224,7 +246,7 @@ function formatFileChangeList(names) {
     return "";
   }
   const shown = names.slice(0, 5).join(", ");
-  return names.length > 5 ? `${shown} 等 ${names.length} 个` : shown;
+  return names.length > 5 ? t("collector.config.fileChangeMore", { shown, count: names.length }) : shown;
 }
 
 function createInput(value, onChange, type = "text") {
@@ -274,18 +296,18 @@ function createMultiSelect(options, values, onChange) {
   summary.className = "multi-select-inline-summary";
   const openBtn = document.createElement("button");
   openBtn.type = "button";
-  openBtn.textContent = "选择点位";
+  openBtn.textContent = t("collector.config.selectPoints");
   const selectedValues = new Set(Array.isArray(values) ? values.map((v) => String(v)) : []);
 
   function selectedLabel() {
     const names = Array.from(selectedValues);
     if (!names.length) {
-      return "未选择";
+      return t("collector.config.notSelected");
     }
     if (names.length <= 2) {
       return names.join(", ");
     }
-    return `${names.slice(0, 2).join(", ")} ... (${names.length}项)`;
+    return t("collector.config.selectedMore", { items: names.slice(0, 2).join(", "), count: names.length });
   }
 
   function updateSummary() {
@@ -294,11 +316,11 @@ function createMultiSelect(options, values, onChange) {
 
   openBtn.addEventListener("click", () => {
     if (!options.length) {
-      setResult("暂无可选点位，请先在点位页签新增");
+      setResultKey("collector.config.noPointsHint", {}, "error");
       return;
     }
     openMultiSelectDialog({
-      title: "选择 data_points",
+      title: t("collector.config.selectDataPointsTitle"),
       options,
       selectedValues: Array.from(selectedValues),
       onConfirm: (nextValues) => {
@@ -334,10 +356,10 @@ function ensureMultiSelectModal() {
   actions.className = "modal-actions";
   const selectAllBtn = document.createElement("button");
   selectAllBtn.type = "button";
-  selectAllBtn.textContent = "全选";
+  selectAllBtn.textContent = t("collector.config.btnSelectAll");
   const clearBtn = document.createElement("button");
   clearBtn.type = "button";
-  clearBtn.textContent = "清空";
+  clearBtn.textContent = t("collector.config.btnClear");
   actions.appendChild(selectAllBtn);
   actions.appendChild(clearBtn);
 
@@ -348,10 +370,10 @@ function ensureMultiSelectModal() {
   footer.className = "modal-footer";
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
-  cancelBtn.textContent = "取消";
+  cancelBtn.textContent = t("collector.config.btnCancel");
   const okBtn = document.createElement("button");
   okBtn.type = "button";
-  okBtn.textContent = "确定";
+  okBtn.textContent = t("collector.config.btnConfirm");
   footer.appendChild(cancelBtn);
   footer.appendChild(okBtn);
 
@@ -370,6 +392,12 @@ function ensureMultiSelectModal() {
     clearBtn,
     cancelBtn,
     okBtn,
+    refreshLabels: () => {
+      selectAllBtn.textContent = t("collector.config.btnSelectAll");
+      clearBtn.textContent = t("collector.config.btnClear");
+      cancelBtn.textContent = t("collector.config.btnCancel");
+      okBtn.textContent = t("collector.config.btnConfirm");
+    },
     close: () => {
       overlay.style.display = "none";
       optionsContainer.innerHTML = "";
@@ -388,6 +416,7 @@ function ensureMultiSelectModal() {
 
 function openMultiSelectDialog({ title, options, selectedValues, onConfirm }) {
   const modal = ensureMultiSelectModal();
+  modal.refreshLabels();
   modal.overlay.style.display = "flex";
   modal.titleEl.textContent = title;
   modal.optionsContainer.innerHTML = "";
@@ -449,10 +478,10 @@ function ensureGroupConfigModal() {
   footer.className = "modal-footer";
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
-  cancelBtn.textContent = "取消";
+  cancelBtn.textContent = t("collector.config.btnCancel");
   const okBtn = document.createElement("button");
   okBtn.type = "button";
-  okBtn.textContent = "保存";
+  okBtn.textContent = t("collector.config.btnSave");
   footer.appendChild(cancelBtn);
   footer.appendChild(okBtn);
 
@@ -468,6 +497,10 @@ function ensureGroupConfigModal() {
     body,
     cancelBtn,
     okBtn,
+    refreshLabels: () => {
+      cancelBtn.textContent = t("collector.config.btnCancel");
+      okBtn.textContent = t("collector.config.btnSave");
+    },
     close: () => {
       overlay.style.display = "none";
       body.innerHTML = "";
@@ -485,6 +518,7 @@ function ensureGroupConfigModal() {
 
 function showGroupConfigModal({ title, buildBody, onConfirm }) {
   const modal = ensureGroupConfigModal();
+  modal.refreshLabels();
   modal.overlay.style.display = "flex";
   modal.titleEl.textContent = title;
   modal.body.innerHTML = "";
@@ -540,7 +574,7 @@ function createLockedField(inputNode, locked) {
   wrapper.className = "locked-field-wrap";
   const hint = document.createElement("span");
   hint.className = "lock-hint";
-  hint.textContent = "由 batch_upsert 锁定";
+  hint.textContent = t("collector.config.lockedByBatchUpsert");
   wrapper.appendChild(inputNode);
   wrapper.appendChild(hint);
   return wrapper;
@@ -560,15 +594,15 @@ function openBatchUpsertConfig(groupIndex) {
   };
 
   showGroupConfigModal({
-    title: "配置 batch_upsert",
+    title: t("collector.config.batchUpsertTitle"),
     buildBody: (body) => {
       const rows = [
-        { label: "启用", type: "checkbox", key: "enabled" },
-        { label: "开批时间点", type: "select", key: "start_time_point", placeholder: "请选择点位" },
-        { label: "结批时间点", type: "select", key: "end_time_point", placeholder: "请选择点位" },
-        { label: "仅空结批可更新", type: "checkbox", key: "update_only_when_end_time_is_null" },
-        { label: "已结批拒绝写入", type: "checkbox", key: "reject_when_end_time_exists" },
-        { label: "允许同值幂等结批", type: "checkbox", key: "allow_idempotent_same_end_time" },
+        { label: t("collector.config.batchUpsertEnabled"), type: "checkbox", key: "enabled" },
+        { label: t("collector.config.batchUpsertStartPoint"), type: "select", key: "start_time_point", placeholder: t("collector.config.selectPointPlaceholder") },
+        { label: t("collector.config.batchUpsertEndPoint"), type: "select", key: "end_time_point", placeholder: t("collector.config.selectPointPlaceholder") },
+        { label: t("collector.config.batchUpsertUpdateNullOnly"), type: "checkbox", key: "update_only_when_end_time_is_null" },
+        { label: t("collector.config.batchUpsertRejectClosed"), type: "checkbox", key: "reject_when_end_time_exists" },
+        { label: t("collector.config.batchUpsertAllowIdempotent"), type: "checkbox", key: "allow_idempotent_same_end_time" },
       ];
 
       rows.forEach((item) => {
@@ -591,7 +625,7 @@ function openBatchUpsertConfig(groupIndex) {
           field = document.createElement("select");
           const emptyOpt = document.createElement("option");
           emptyOpt.value = "";
-          emptyOpt.textContent = item.placeholder || "请选择";
+          emptyOpt.textContent = item.placeholder || t("collector.config.selectPlaceholder");
           field.appendChild(emptyOpt);
           pointNames.forEach((opt) => {
             const option = document.createElement("option");
@@ -640,14 +674,14 @@ function openInsertFeedbackConfig(groupIndex) {
   };
 
   showGroupConfigModal({
-    title: "配置 insert_feedback",
+    title: t("collector.config.insertFeedbackTitle"),
     buildBody: (body) => {
       const rowDefs = [
-        { label: "反馈点", key: "feedback_point", type: "select", placeholder: "请选择点位" },
-        { label: "成功码", key: "code_success", type: "number" },
-        { label: "唯一冲突码", key: "code_unique_conflict", type: "number" },
-        { label: "数据库错误码", key: "code_db_error", type: "number" },
-        { label: "其他错误码", key: "code_other_error", type: "number" },
+        { label: t("collector.config.insertFeedbackPoint"), key: "feedback_point", type: "select", placeholder: t("collector.config.selectPointPlaceholder") },
+        { label: t("collector.config.insertFeedbackSuccess"), key: "code_success", type: "number" },
+        { label: t("collector.config.insertFeedbackConflict"), key: "code_unique_conflict", type: "number" },
+        { label: t("collector.config.insertFeedbackDbError"), key: "code_db_error", type: "number" },
+        { label: t("collector.config.insertFeedbackOtherError"), key: "code_other_error", type: "number" },
       ];
 
       rowDefs.forEach((item) => {
@@ -663,7 +697,7 @@ function openInsertFeedbackConfig(groupIndex) {
           field = document.createElement("select");
           const emptyOpt = document.createElement("option");
           emptyOpt.value = "";
-          emptyOpt.textContent = item.placeholder || "请选择";
+          emptyOpt.textContent = item.placeholder || t("collector.config.selectPlaceholder");
           field.appendChild(emptyOpt);
           pointNames.forEach((opt) => {
             const option = document.createElement("option");
@@ -700,9 +734,10 @@ function openInsertFeedbackConfig(groupIndex) {
 function openIndexesConfig(groupIndex) {
   const group = currentConfig.groups[groupIndex];
   const groupPointNames = new Set(Array.isArray(group.data_points) ? group.data_points : []);
-  const fixedNames = new Set(FIXED_INDEX_COLUMN_OPTIONS.map((item) => item.value));
+  const fixedOptions = getFixedIndexColumnOptions();
+  const fixedNames = new Set(fixedOptions.map((item) => item.value));
   const indexColumnOptions = [
-    ...FIXED_INDEX_COLUMN_OPTIONS,
+    ...fixedOptions,
     ...getPointNameOptions().filter(
       (item) => groupPointNames.has(item.value) && !fixedNames.has(item.value)
     ),
@@ -718,22 +753,20 @@ function openIndexesConfig(groupIndex) {
           ),
       }))
     : [];
-  // 游离字典字段：已配置但没有索引行覆盖到（不随行勾选丢失）
   const anyRowColumns = new Set(draft.flatMap((idx) => idx.columns || []));
   const residualDictFields = (Array.isArray(group.dict_fields) ? group.dict_fields : []).filter(
     (c) => !anyRowColumns.has(c)
   );
 
   showGroupConfigModal({
-    title: "配置索引",
+    title: t("collector.config.indexesTitle"),
     buildBody: (body) => {
       function renderIndexList() {
         body.innerHTML = "";
 
         const tip = document.createElement("p");
         tip.style.cssText = "font-size:12px;color:#888;margin:0 0 8px;";
-        tip.textContent =
-          "勾选「字典」的行会自动维护 dict_<列名> 去重表，供查询页筛选下拉使用；同列跨组共用一张表。";
+        tip.textContent = t("collector.config.indexesTip");
         body.appendChild(tip);
 
         draft.forEach((idx, i) => {
@@ -743,7 +776,7 @@ function openIndexesConfig(groupIndex) {
           const nameInput = createInput(idx.name || "", (v) => {
             draft[i].name = v.trim();
           });
-          nameInput.placeholder = "索引名(留空自动)";
+          nameInput.placeholder = t("collector.config.indexNamePlaceholder");
           nameInput.style.width = "130px";
           nameInput.style.flexShrink = "0";
 
@@ -760,7 +793,7 @@ function openIndexesConfig(groupIndex) {
           const uniqueLabel = document.createElement("label");
           uniqueLabel.style.padding = "0 4px";
           uniqueLabel.style.fontSize = "12px";
-          uniqueLabel.textContent = "唯一";
+          uniqueLabel.textContent = t("collector.config.indexUnique");
           const uniqueWrap = document.createElement("div");
           uniqueWrap.style.display = "flex";
           uniqueWrap.style.alignItems = "center";
@@ -773,8 +806,8 @@ function openIndexesConfig(groupIndex) {
           const dictLabel = document.createElement("label");
           dictLabel.style.padding = "0 4px";
           dictLabel.style.fontSize = "12px";
-          dictLabel.textContent = "字典";
-          dictLabel.title = "自动维护 dict_<列名> 去重表，供查询页筛选下拉使用";
+          dictLabel.textContent = t("collector.config.indexDict");
+          dictLabel.title = t("collector.config.indexDictTitle");
           const dictWrap = document.createElement("div");
           dictWrap.style.display = "flex";
           dictWrap.style.alignItems = "center";
@@ -794,7 +827,7 @@ function openIndexesConfig(groupIndex) {
 
           const delBtn = document.createElement("button");
           delBtn.type = "button";
-          delBtn.textContent = "删除";
+          delBtn.textContent = t("collector.config.btnDelete");
           delBtn.addEventListener("click", () => {
             draft.splice(i, 1);
             renderIndexList();
@@ -811,7 +844,7 @@ function openIndexesConfig(groupIndex) {
 
         const addBtn = document.createElement("button");
         addBtn.type = "button";
-        addBtn.textContent = "新增索引";
+        addBtn.textContent = t("collector.config.btnAddIndex");
         addBtn.addEventListener("click", () => {
           draft.push({ name: "", columns: [], unique: false, index_type: "btree" });
           renderIndexList();
@@ -823,7 +856,6 @@ function openIndexesConfig(groupIndex) {
     },
     onConfirm: () => {
       if (draft.length > 0) {
-        // dict 是行内 UI 状态，不写入 indexes 配置
         currentConfig.groups[groupIndex].indexes = draft.map(({ dict, ...idx }) => ({
           ...idx,
           columns: [...(idx.columns || [])],
@@ -831,7 +863,6 @@ function openIndexesConfig(groupIndex) {
       } else {
         delete currentConfig.groups[groupIndex].indexes;
       }
-      // 字典字段 = 游离保留 + 勾了「字典」的行的所有列（Set 去重，同列跨行/跨组合并同一张表）
       const dictFieldSet = new Set(residualDictFields);
       for (const idx of draft) {
         if (idx.dict) for (const col of idx.columns || []) dictFieldSet.add(col);
@@ -868,7 +899,7 @@ function appendHeaders(panel, headers) {
 
 function createRemoveButton(onClick) {
   const button = document.createElement("button");
-  button.textContent = "删除";
+  button.textContent = t("collector.config.btnDelete");
   button.addEventListener("click", onClick);
   return button;
 }
@@ -978,12 +1009,12 @@ function renderCommunications() {
   const panel = document.getElementById("tab-communications");
   panel.innerHTML = "";
   appendHeaders(panel, [
-    "名称(name)",
-    "类型(type)",
-    SdI18n.t('collector.opcua.colCentralEndpoint'),
-    "主机(host)",
-    "端口(port)",
-    "操作",
+    t("collector.config.colName"),
+    t("collector.config.colType"),
+    t("collector.opcua.colCentralEndpoint"),
+    t("collector.config.colHost"),
+    t("collector.config.colPort"),
+    t("collector.config.colActions"),
   ]);
   currentConfig.communications.forEach((item, idx) => {
     const ref = String(item.endpoint_ref || "").trim();
@@ -1023,7 +1054,7 @@ function renderCommunications() {
     panel.appendChild(row);
   });
   const add = document.createElement("button");
-  add.textContent = "新增通信";
+  add.textContent = t("collector.config.btnAddComm");
   add.addEventListener("click", () => {
     const nextItem = { name: "", type: "opcua", host: "127.0.0.1", port: 4840 };
     if (centralOpcuaData.default_endpoint) {
@@ -1039,23 +1070,32 @@ function renderCommunications() {
 function renderConnections() {
   const panel = document.getElementById("tab-connections");
   panel.innerHTML = "";
-  appendHeaders(panel, ["名称(name)", "通信(communication)", "数据组(data_groups)", "心跳(heartbeat)", "操作"]);
+  appendHeaders(panel, [
+    t("collector.config.colName"),
+    t("collector.config.colCommunication"),
+    t("collector.database.dataGroups"),
+    t("collector.config.colHeartbeat"),
+    t("collector.config.colActions"),
+  ]);
   const communicationOptions = currentConfig.communications.map((c) => ({
     value: c.name || "",
-    label: c.name || "(未命名通信)",
+    label: c.name || t("collector.config.unnamedComm"),
   }));
   const groupOptions = getGroupNameOptions();
   const pointOptions = getPointNameOptions();
   currentConfig.connections.forEach((item, idx) => {
     const heartbeatValue = String(item.heartbeat || "").trim();
-    const heartbeatOptions = [{ value: "", label: "不启用心跳" }, ...pointOptions];
+    const heartbeatOptions = [{ value: "", label: t("collector.config.noHeartbeat") }, ...pointOptions];
     if (heartbeatValue && !heartbeatOptions.some((opt) => String(opt.value) === heartbeatValue)) {
-      heartbeatOptions.push({ value: heartbeatValue, label: `${heartbeatValue} (未在 points 中定义)` });
+      heartbeatOptions.push({
+        value: heartbeatValue,
+        label: t("collector.config.notDefinedInPoints", { name: heartbeatValue }),
+      });
     }
     const row = createRow([
       createInput(item.name || "", (v) => (currentConfig.connections[idx].name = v)),
       createSelect(
-        [{ value: "", label: "请选择通信" }, ...communicationOptions],
+        [{ value: "", label: t("collector.config.selectCommPlaceholder") }, ...communicationOptions],
         item.communication || "",
         (v) => (currentConfig.connections[idx].communication = v)
       ),
@@ -1075,7 +1115,7 @@ function renderConnections() {
     panel.appendChild(row);
   });
   const add = document.createElement("button");
-  add.textContent = "新增连接";
+  add.textContent = t("collector.config.btnAddConn");
   add.addEventListener("click", () => {
     currentConfig.connections.push({ name: "", communication: "", data_groups: [], heartbeat: "" });
     renderConnections();
@@ -1094,7 +1134,7 @@ function openVariablePointOverridesConfig(groupIndex) {
   );
 
   showGroupConfigModal({
-    title: "配置 variable 快照点位替换",
+    title: t("collector.config.varOverridesTitle"),
     buildBody: (body) => {
       function renderOverrides() {
         body.innerHTML = "";
@@ -1103,21 +1143,21 @@ function openVariablePointOverridesConfig(groupIndex) {
           row.className = "group-config-row";
           row.appendChild(
             createSelect(
-              [{ value: "", label: "选择数据库逻辑字段" }, ...logicalOptions],
+              [{ value: "", label: t("collector.config.selectLogicalField") }, ...logicalOptions],
               mapping.logical || "",
               (value) => (draft[i].logical = value)
             )
           );
           row.appendChild(
             createSelect(
-              [{ value: "", label: "选择 PLC 快照点位" }, ...sourceOptions],
+              [{ value: "", label: t("collector.config.selectSnapshotPoint") }, ...sourceOptions],
               mapping.source || "",
               (value) => (draft[i].source = value)
             )
           );
           const delBtn = document.createElement("button");
           delBtn.type = "button";
-          delBtn.textContent = "删除";
+          delBtn.textContent = t("collector.config.btnDelete");
           delBtn.addEventListener("click", () => {
             draft.splice(i, 1);
             renderOverrides();
@@ -1128,7 +1168,7 @@ function openVariablePointOverridesConfig(groupIndex) {
 
         const addBtn = document.createElement("button");
         addBtn.type = "button";
-        addBtn.textContent = "新增替换";
+        addBtn.textContent = t("collector.config.btnAddOverride");
         addBtn.addEventListener("click", () => {
           draft.push({ logical: "", source: "" });
           renderOverrides();
@@ -1142,7 +1182,7 @@ function openVariablePointOverridesConfig(groupIndex) {
       for (const mapping of draft) {
         if (!mapping.logical || !mapping.source) continue;
         if (Object.prototype.hasOwnProperty.call(overrides, mapping.logical)) {
-          window.alert(`逻辑字段重复配置: ${mapping.logical}`);
+          window.alert(t("collector.config.dupLogicalField", { field: mapping.logical }));
           return false;
         }
         overrides[mapping.logical] = mapping.source;
@@ -1156,7 +1196,13 @@ function openVariablePointOverridesConfig(groupIndex) {
 function renderPoints() {
   const panel = document.getElementById("tab-points");
   panel.innerHTML = "";
-  appendHeaders(panel, ["名称(name)", "路径(path)", "描述(description)", "数据类型(datatype)", "操作"]);
+  appendHeaders(panel, [
+    t("collector.config.colName"),
+    t("collector.config.colPath"),
+    t("collector.config.colDescription"),
+    t("collector.config.colDatatype"),
+    t("collector.config.colActions"),
+  ]);
   currentConfig.points.forEach((item, idx) => {
     const row = createRow([
       createInput(item.name || "", (v) => {
@@ -1167,7 +1213,7 @@ function renderPoints() {
       createInput(item.path || "", (v) => (currentConfig.points[idx].path = v)),
       createInput(item.description || "", (v) => (currentConfig.points[idx].description = v)),
       createSelect(
-        [{ value: "", label: "(留空)" }, ...ALLOWED_DATATYPES.map((x) => ({ value: x, label: x }))],
+        [{ value: "", label: t("collector.config.emptyOption") }, ...ALLOWED_DATATYPES.map((x) => ({ value: x, label: x }))],
         item.datatype || "",
         (v) => (currentConfig.points[idx].datatype = v)
       ),
@@ -1179,7 +1225,7 @@ function renderPoints() {
     panel.appendChild(row);
   });
   const add = document.createElement("button");
-  add.textContent = "新增点位";
+  add.textContent = t("collector.config.btnAddPoint");
   add.addEventListener("click", () => {
     currentConfig.points.push({ name: "", path: "", description: "", datatype: "" });
     renderPoints();
@@ -1210,7 +1256,15 @@ function renderGroups() {
 
     const card = document.createElement("div");
     card.className = "group-card";
-    card.appendChild(createRow([createHeaderCell("名称"), createHeaderCell("描述"), createHeaderCell("触发类型"), createHeaderCell("静态采集间隔(秒)"), createHeaderCell("动态间隔点位")]));
+    card.appendChild(
+      createRow([
+        createHeaderCell(t("collector.config.groupColName")),
+        createHeaderCell(t("collector.config.groupColDesc")),
+        createHeaderCell(t("collector.config.groupColTriggerType")),
+        createHeaderCell(t("collector.config.groupColStaticInterval")),
+        createHeaderCell(t("collector.config.groupColDynamicInterval")),
+      ])
+    );
     card.appendChild(
       createRow([
         createInput(item.name || "", (v) => {
@@ -1239,27 +1293,35 @@ function renderGroups() {
         ),
         createInput(item.interval_seconds || 1, (v) => (currentConfig.groups[idx].interval_seconds = Number(v) || 1), "number"),
         createSelect(
-          [{ value: "", label: "使用静态间隔" }, ...pointOptions],
+          [{ value: "", label: t("collector.config.useStaticInterval") }, ...pointOptions],
           item.interval_point || "",
           (v) => (currentConfig.groups[idx].interval_point = v || null)
         ),
       ])
     );
-    card.appendChild(createRow([createHeaderCell("触发点"), createHeaderCell("触发方式/间隔"), createHeaderCell("数据点列表(多选)"), createHeaderCell("唯一键点"), createHeaderCell("外部启用点位")]));
+    card.appendChild(
+      createRow([
+        createHeaderCell(t("collector.config.groupColTriggerPoint")),
+        createHeaderCell(t("collector.config.groupColTriggerMode")),
+        createHeaderCell(t("collector.config.groupColDataPoints")),
+        createHeaderCell(t("collector.config.groupColUniqueKey")),
+        createHeaderCell(t("collector.config.groupColEnablePoint")),
+      ])
+    );
     const advancedActions = document.createElement("div");
     advancedActions.className = "group-config-actions";
     advancedActions.appendChild(
-      createConfigActionButton("配置 batch_upsert", () => openBatchUpsertConfig(idx))
+      createConfigActionButton(t("collector.config.batchUpsertTitle"), () => openBatchUpsertConfig(idx))
     );
     advancedActions.appendChild(
-      createConfigActionButton("配置 insert_feedback", () => openInsertFeedbackConfig(idx))
+      createConfigActionButton(t("collector.config.insertFeedbackTitle"), () => openInsertFeedbackConfig(idx))
     );
     advancedActions.appendChild(
-      createConfigActionButton("配置 indexes", () => openIndexesConfig(idx))
+      createConfigActionButton(t("collector.config.btnConfigIndexes"), () => openIndexesConfig(idx))
     );
     if (item.trigger === "time_and_variable") {
       advancedActions.appendChild(
-        createConfigActionButton("配置 variable 快照点", () =>
+        createConfigActionButton(t("collector.config.btnConfigVarSnapshots"), () =>
           openVariablePointOverridesConfig(idx)
         )
       );
@@ -1267,17 +1329,16 @@ function renderGroups() {
     card.appendChild(
       createRow([
         createSelect(
-          [{ value: "", label: "请选择点位" }, ...pointOptions],
+          [{ value: "", label: t("collector.config.selectPointPlaceholder") }, ...pointOptions],
           item.trigger_point || "",
           (v) => (currentConfig.groups[idx].trigger_point = v)
         ),
         createSelect(
-          TRIGGER_SOURCE_OPTIONS,
+          getTriggerSourceOptions(),
           getTriggerSourceValue(item),
           (v) => {
             if (v === "subscription") {
               currentConfig.groups[idx].trigger_mode = "subscription";
-              // 保留兼容回退值；断言订阅不可用时仍可明确退回 1 秒轮询。
               currentConfig.groups[idx].trigger_interval_seconds = 1;
             } else {
               currentConfig.groups[idx].trigger_mode = "poll";
@@ -1308,18 +1369,27 @@ function renderGroups() {
           renderGroups();
         }),
         createSelect(
-          [{ value: "", label: "请选择点位" }, ...groupSelectedPointOptions],
+          [{ value: "", label: t("collector.config.selectPointPlaceholder") }, ...groupSelectedPointOptions],
           item.unique_key_point || "",
           (v) => (currentConfig.groups[idx].unique_key_point = v)
         ),
         createSelect(
-          [{ value: "", label: "未配置（一直启用）" }, ...pointOptions],
+          [{ value: "", label: t("collector.config.enablePointAlways") }, ...pointOptions],
           item.enable_point || "",
           (v) => (currentConfig.groups[idx].enable_point = v || null)
         ),
       ])
     );
-    card.appendChild(createRow([createHeaderCell("读后复位"), createHeaderCell("分表间隔年份"), createHeaderCell("批量写入"), createHeaderCell("并行触发"), createHeaderCell("强制对齐节拍"), createHeaderCell("最大补采节拍数")]));
+    card.appendChild(
+      createRow([
+        createHeaderCell(t("collector.config.groupColResetAfterRead")),
+        createHeaderCell(t("collector.config.groupColPartitionYears")),
+        createHeaderCell(t("collector.config.groupColBatchSize")),
+        createHeaderCell(t("collector.config.groupColParallel")),
+        createHeaderCell(t("collector.config.groupColCadenceAlign")),
+        createHeaderCell(t("collector.config.groupColMaxBackfill")),
+      ])
+    );
 
     const partitionYears = currentConfig.groups[idx].partition_interval_years;
     const partitionYearsInput = createSelect(
@@ -1395,7 +1465,7 @@ function renderGroups() {
     if (cadenceSupported && item.force_cadence_alignment === true) {
       const warning = document.createElement("div");
       warning.className = "database-create-warning";
-      warning.textContent = "补采记录使用 OPC UA 恢复后的当前快照，并按欠拍时间写入；数据库 is_backfill=1，可供报表识别。";
+      warning.textContent = t("collector.config.backfillWarning");
       card.appendChild(warning);
     }
 
@@ -1417,7 +1487,7 @@ function renderGroups() {
     panel.appendChild(card);
   });
   const add = document.createElement("button");
-  add.textContent = "新增数据组";
+  add.textContent = t("collector.config.btnAddGroup");
   add.addEventListener("click", () => {
     currentConfig.groups.push({
       name: "",
@@ -1451,9 +1521,9 @@ function renderDatabase() {
   panel.innerHTML = "";
   const managedHint = document.createElement("p");
   managedHint.className = "hint";
-  managedHint.textContent = SdI18n.t('common.database.managedHint');
+  managedHint.textContent = t("common.database.managedHint");
   panel.appendChild(managedHint);
-  appendHeaders(panel, [SdI18n.t('collector.database.dataGroups')]);
+  appendHeaders(panel, [t("collector.database.dataGroups")]);
   panel.appendChild(
     createRow([
       createMultiSelect(groupOptions, db.data_groups || [], (values) => {
@@ -1465,7 +1535,7 @@ function renderDatabase() {
   const queue = currentConfig.persistent_queue;
   const queueTitle = document.createElement("h3");
   queueTitle.className = "config-subsection-title";
-  queueTitle.textContent = "持久化队列（断电恢复）";
+  queueTitle.textContent = t("collector.config.queueTitle");
   panel.appendChild(queueTitle);
 
   const queueEnabledLabel = document.createElement("label");
@@ -1477,19 +1547,24 @@ function renderDatabase() {
     })
   );
   const queueEnabledText = document.createElement("span");
-  queueEnabledText.textContent = "启用 SQLite 持久化队列";
+  queueEnabledText.textContent = t("collector.config.queueEnable");
   queueEnabledLabel.appendChild(queueEnabledText);
   panel.appendChild(createRow([queueEnabledLabel]));
 
   const queueHint = document.createElement("div");
   queueHint.className = "persistent-queue-hint";
   queueHint.textContent = queue.enabled
-    ? "采集数据先写入本地 SQLite outbox，数据库写入成功后才标记完成；异常重启后可恢复待写数据。"
-    : "当前未启用：未满批次的数据只保存在内存中，断电或进程异常退出时可能丢失。";
+    ? t("collector.config.queueHintEnabled")
+    : t("collector.config.queueHintDisabled");
   panel.appendChild(queueHint);
 
   if (queue.enabled === true) {
-    appendHeaders(panel, ["队列文件路径", "SQLite 同步级别", "忙等待超时(ms)", "租约时间(秒)"]);
+    appendHeaders(panel, [
+      t("collector.config.queueColPath"),
+      t("collector.config.queueColSync"),
+      t("collector.config.queueColBusyTimeout"),
+      t("collector.config.queueColLease"),
+    ]);
     panel.appendChild(
       createRow([
         createInput(queue.path, (v) => (queue.path = v)),
@@ -1502,7 +1577,12 @@ function renderDatabase() {
         createInput(queue.lease_seconds, (v) => (queue.lease_seconds = Number(v)), "number"),
       ])
     );
-    appendHeaders(panel, ["首次重试间隔(秒)", "最大重试间隔(秒)", "最大重试次数（0=不限）", "完成记录保留天数"]);
+    appendHeaders(panel, [
+      t("collector.config.queueColRetryInterval"),
+      t("collector.config.queueColMaxRetryInterval"),
+      t("collector.config.queueColMaxAttempts"),
+      t("collector.config.queueColRetentionDays"),
+    ]);
     panel.appendChild(
       createRow([
         createInput(queue.retry_interval_seconds, (v) => (queue.retry_interval_seconds = Number(v)), "number"),
@@ -1511,7 +1591,10 @@ function renderDatabase() {
         createInput(queue.completed_retention_days, (v) => (queue.completed_retention_days = Number(v)), "number"),
       ])
     );
-    appendHeaders(panel, ["清理间隔(秒)", "最大队列行数"]);
+    appendHeaders(panel, [
+      t("collector.config.queueColCleanupInterval"),
+      t("collector.config.queueColMaxRows"),
+    ]);
     panel.appendChild(
       createRow([
         createInput(queue.cleanup_interval_seconds, (v) => (queue.cleanup_interval_seconds = Number(v)), "number"),
@@ -1525,7 +1608,11 @@ function renderLogging() {
   const panel = document.getElementById("tab-logging");
   const logging = currentConfig.logging;
   panel.innerHTML = "";
-  appendHeaders(panel, ["级别(level)", "目录(output_dir)", "保留天数"]);
+  appendHeaders(panel, [
+    t("collector.config.logColLevel"),
+    t("collector.config.logColOutputDir"),
+    t("collector.config.logColBackupDays"),
+  ]);
   panel.appendChild(
     createRow([
       createSelect(
@@ -1543,23 +1630,27 @@ function renderLogging() {
       createInput(logging.backup_days || 14, (v) => (logging.backup_days = Number(v) || 14), "number"),
     ])
   );
-  appendHeaders(panel, ["轮转周期(rotation_when)", "轮转间隔", "控制台输出"]);
+  appendHeaders(panel, [
+    t("collector.config.logColRotationWhen"),
+    t("collector.config.logColRotationInterval"),
+    t("collector.config.logColConsole"),
+  ]);
   panel.appendChild(
     createRow([
       createSelect(
         [
-          { value: "S", label: "S (秒)" },
-          { value: "M", label: "M (分钟)" },
-          { value: "H", label: "H (小时)" },
-          { value: "D", label: "D (天)" },
-          { value: "midnight", label: "midnight (午夜)" },
-          { value: "W0", label: "W0 (周一)" },
-          { value: "W1", label: "W1 (周二)" },
-          { value: "W2", label: "W2 (周三)" },
-          { value: "W3", label: "W3 (周四)" },
-          { value: "W4", label: "W4 (周五)" },
-          { value: "W5", label: "W5 (周六)" },
-          { value: "W6", label: "W6 (周日)" },
+          { value: "S", label: t("collector.config.rotS") },
+          { value: "M", label: t("collector.config.rotM") },
+          { value: "H", label: t("collector.config.rotH") },
+          { value: "D", label: t("collector.config.rotD") },
+          { value: "midnight", label: t("collector.config.rotMidnight") },
+          { value: "W0", label: t("collector.config.rotW0") },
+          { value: "W1", label: t("collector.config.rotW1") },
+          { value: "W2", label: t("collector.config.rotW2") },
+          { value: "W3", label: t("collector.config.rotW3") },
+          { value: "W4", label: t("collector.config.rotW4") },
+          { value: "W5", label: t("collector.config.rotW5") },
+          { value: "W6", label: t("collector.config.rotW6") },
         ],
         logging.rotation_when || "midnight",
         (v) => (logging.rotation_when = v)
@@ -1583,16 +1674,18 @@ async function refreshFileList(options = {}) {
     configFileSelect.appendChild(opt);
   });
   if (!files.length) {
+    configFilesEmpty = true;
     const opt = document.createElement("option");
     opt.value = "";
-    opt.textContent = "(config 目录无 JSON 文件)";
+    opt.textContent = t("collector.config.noJsonFiles");
     configFileSelect.appendChild(opt);
     currentFilename = "";
     if (showFeedback) {
-      setResult("文件列表加载成功：config 目录无 JSON 文件");
+      setResultKey("collector.config.filesLoadedEmpty", {}, "success");
     }
     return;
   }
+  configFilesEmpty = false;
 
   if (currentFilename && files.includes(currentFilename)) {
     configFileSelect.value = currentFilename;
@@ -1608,29 +1701,35 @@ async function refreshFileList(options = {}) {
     const removed = beforeFiles.filter((name) => !afterSet.has(name));
     const details = [];
     if (added.length) {
-      details.push(`新发现 ${added.length} 个：${formatFileChangeList(added)}`);
+      details.push(t("collector.config.filesAdded", { count: added.length, list: formatFileChangeList(added) }));
     }
     if (removed.length) {
-      details.push(`已移除 ${removed.length} 个：${formatFileChangeList(removed)}`);
+      details.push(t("collector.config.filesRemoved", { count: removed.length, list: formatFileChangeList(removed) }));
     }
     if (!details.length) {
-      details.push("没有发现新增配置文件");
+      details.push(t("collector.config.filesNoNew"));
     }
-    setResult(`文件列表加载成功：共 ${files.length} 个配置文件；${details.join("；")}`);
+    setResult(
+      t("collector.config.filesLoadedSummary", {
+        count: files.length,
+        details: details.join(t("collector.config.detailSep")),
+      }),
+      "success"
+    );
   }
 }
 
 async function loadConfigFile() {
   const filename = (configFileSelect.value || "").trim();
   if (!filename) {
-    setResult("请先选择配置文件");
+    setResultKey("collector.config.selectConfigFirst", {}, "error");
     return;
   }
   const data = await api(`/api/config/file?filename=${encodeURIComponent(filename)}`);
   currentFilename = data.filename || filename;
   currentConfig = normalizeConfig(data.payload || {});
   rerender();
-  setResult(`已读取 ${data.filename}`);
+  setResultKey("collector.config.loadedFile", { file: data.filename }, "success");
   savePageState();
 }
 
@@ -1640,7 +1739,7 @@ async function loadTemplate() {
   rerender();
   const filename = await showNameModal("new_config");
   if (!filename) {
-    setResult("已取消新建");
+    setResultKey("collector.config.cancelledNew", {}, "success");
     return;
   }
   const res = await api("/api/config/write", {
@@ -1649,7 +1748,7 @@ async function loadTemplate() {
   });
   currentFilename = filename;
   await refreshFileList();
-  setResult(`已基于模板新建文件: ${res.path}`);
+  setResultKey("collector.config.createdFromTemplate", { path: res.path }, "success");
   savePageState();
 }
 
@@ -1658,7 +1757,7 @@ async function validateTemplate() {
     method: "POST",
     body: JSON.stringify({ payload: currentConfig }),
   });
-  setResult("配置校验通过");
+  setResultKey("collector.config.validateOk", {}, "success");
 }
 
 async function saveCurrentFile() {
@@ -1666,7 +1765,7 @@ async function saveCurrentFile() {
   if (!filename) {
     filename = await showNameModal("new_config");
     if (!filename) {
-      setResult("已取消保存");
+      setResultKey("collector.config.cancelledSave", {}, "success");
       return;
     }
   }
@@ -1677,30 +1776,30 @@ async function saveCurrentFile() {
   currentFilename = filename;
   await refreshFileList();
   renderDatabase();
-  setResult(`保存成功: ${res.path}`);
+  setResultKey("collector.config.savedFile", { path: res.path }, "success");
   savePageState();
 }
 
 async function deleteCurrentFile() {
   const filename = (configFileSelect.value || currentFilename || "").trim();
   if (!filename) {
-    setResult("没有可删除的文件");
+    setResultKey("collector.config.noFileToDelete", {}, "error");
     return;
   }
   const confirmed = await showConfirmModal({
-    title: "删除确认（1/2）",
-    message: `确认删除配置文件 ${filename} 吗？`,
+    title: t("collector.config.deleteTitle1"),
+    message: t("collector.config.deleteMsg1", { file: filename }),
   });
   if (!confirmed) {
-    setResult("已取消删除");
+    setResultKey("collector.config.cancelledDelete", {}, "success");
     return;
   }
   const confirmedAgain = await showConfirmModal({
-    title: "删除确认（2/2）",
-    message: `二次确认：删除后不可恢复，是否继续删除 ${filename}？`,
+    title: t("collector.config.deleteTitle2"),
+    message: t("collector.config.deleteMsg2", { file: filename }),
   });
   if (!confirmedAgain) {
-    setResult("已取消删除");
+    setResultKey("collector.config.cancelledDelete", {}, "success");
     return;
   }
 
@@ -1717,8 +1816,21 @@ async function deleteCurrentFile() {
     currentConfig = createDefaultConfig();
     rerender();
   }
-  setResult(`删除成功: ${res.path}`);
+  setResultKey("collector.config.deletedFile", { path: res.path }, "success");
   savePageState();
+}
+
+function renderOpcuaStatusText() {
+  if (!statusEl) {
+    return;
+  }
+  if (opcuaStatusState.state === "connected") {
+    statusEl.textContent = t("collector.opcua.connected", { url: opcuaStatusState.url });
+  } else if (opcuaStatusState.state === "disconnected") {
+    statusEl.textContent = t("collector.config.disconnected");
+  } else {
+    statusEl.textContent = t("collector.config.notConnected");
+  }
 }
 
 async function connectOpcua() {
@@ -1730,14 +1842,16 @@ async function connectOpcua() {
     method: "POST",
     body: JSON.stringify(body),
   });
-  statusEl.textContent = SdI18n.t('collector.opcua.connected', { url: data.server_url });
-  setResult(SdI18n.t('collector.opcua.connectSuccess'));
+  opcuaStatusState = { state: "connected", url: data.server_url };
+  renderOpcuaStatusText();
+  setResultKey("collector.opcua.connectSuccess", {}, "success");
 }
 
 async function disconnectOpcua() {
   await api("/api/opcua/disconnect", { method: "POST" });
-  statusEl.textContent = "已断开";
-  setResult("OPC UA 已断开");
+  opcuaStatusState = { state: "disconnected", url: "" };
+  renderOpcuaStatusText();
+  setResultKey("collector.config.opcuaDisconnected", {}, "success");
 }
 
 async function fetchChildren(nodeId) {
@@ -1755,19 +1869,21 @@ function createNodeLabel(item) {
 function createAddPointButton(item) {
   const btn = document.createElement("button");
   btn.className = "node-button";
-  btn.textContent = "加入 points";
+  btn.dataset.role = "add-point";
+  btn.dataset.added = "false";
+  btn.textContent = t("collector.config.btnAddToPoints");
   btn.addEventListener("click", async () => {
     try {
       const nodeId = String(item.node_id || "").trim();
       const candidateName = normalizePointName(item.display_name || item.node_id || "");
       const duplicatedPath = currentConfig.points.some((p) => String((p && p.path) || "").trim() === nodeId);
       if (duplicatedPath) {
-        setResult(`校验失败：points.path 重复：${nodeId}`);
+        setResultKey("collector.config.dupPointPath", { path: nodeId }, "error");
         return;
       }
       const duplicatedName = currentConfig.points.some((p) => String((p && p.name) || "").trim() === candidateName);
       if (duplicatedName) {
-        setResult(`校验失败：points.name 重复：${candidateName}`);
+        setResultKey("collector.config.dupPointName", { name: candidateName }, "error");
         return;
       }
 
@@ -1793,8 +1909,13 @@ function createAddPointButton(item) {
       refreshPointRelatedControls();
       savePageState();
       btn.disabled = true;
-      btn.textContent = "已加入 ✓";
-      setResult(`成功加入点位：${res.point.name}（points 当前共 ${currentConfig.points.length} 个）`, "success");
+      btn.dataset.added = "true";
+      btn.textContent = t("collector.config.btnAddedPoint");
+      setResultKey(
+        "collector.config.addedPointResult",
+        { name: res.point.name, count: currentConfig.points.length },
+        "success"
+      );
     } catch (error) {
       setResult(error.message, "error");
     }
@@ -1805,7 +1926,8 @@ function createAddPointButton(item) {
 function createExpandButton(item, childContainer) {
   const btn = document.createElement("button");
   btn.className = "node-button";
-  btn.textContent = "展开";
+  btn.dataset.role = "expand";
+  btn.textContent = t("collector.config.btnExpand");
   btn.dataset.expanded = "false";
   btn.addEventListener("click", async () => {
     try {
@@ -1813,7 +1935,7 @@ function createExpandButton(item, childContainer) {
       if (expanded) {
         childContainer.style.display = "none";
         btn.dataset.expanded = "false";
-        btn.textContent = "展开";
+        btn.textContent = t("collector.config.btnExpand");
         return;
       }
       if (!childContainer.dataset.loaded) {
@@ -1823,9 +1945,9 @@ function createExpandButton(item, childContainer) {
       }
       childContainer.style.display = "block";
       btn.dataset.expanded = "true";
-      btn.textContent = "收起";
+      btn.textContent = t("collector.config.btnCollapse");
     } catch (error) {
-      setResult(error.message);
+      setResult(error.message, "error");
     }
   });
   return btn;
@@ -1853,7 +1975,7 @@ async function browseOpcua() {
   browseList.innerHTML = "";
   const rootItems = await fetchChildren(nodeId || "");
   renderNodes(rootItems, browseList);
-  setResult(`已加载根层节点，共 ${rootItems.length} 个`);
+  setResultKey("collector.config.loadedRootNodes", { count: rootItems.length }, "success");
 }
 
 function bindTabs() {
@@ -1871,7 +1993,7 @@ function bindTabs() {
 
 function showNameModal(defaultBaseName = "new_config") {
   return new Promise((resolve) => {
-    nameModalHint.textContent = "文件后缀固定为 .json";
+    nameModalHint.textContent = t("collector.config.nameModalFixedSuffix");
     nameModalInput.value = defaultBaseName;
     nameModalOverlay.style.display = "flex";
     nameModalInput.focus();
@@ -1893,11 +2015,11 @@ function showNameModal(defaultBaseName = "new_config") {
     const onConfirm = () => {
       const raw = nameModalInput.value.trim();
       if (!raw) {
-        nameModalHint.textContent = "文件名不能为空";
+        nameModalHint.textContent = t("collector.config.nameModalEmpty");
         return;
       }
       if (/[\\/:*?"<>|]/.test(raw)) {
-        nameModalHint.textContent = "文件名包含非法字符 \\ / : * ? \" < > |";
+        nameModalHint.textContent = t("collector.config.nameModalInvalidChars");
         return;
       }
       cleanup();
@@ -1927,7 +2049,7 @@ function showNameModal(defaultBaseName = "new_config") {
 
 function showConfirmModal({ title, message }) {
   return new Promise((resolve) => {
-    confirmModalTitle.textContent = title || "确认";
+    confirmModalTitle.textContent = title || t("collector.config.confirmTitle");
     confirmModalMessage.textContent = message || "";
     confirmModalOverlay.style.display = "flex";
 
@@ -1960,32 +2082,72 @@ function showConfirmModal({ title, message }) {
   });
 }
 
+function refreshCollectorConfigDynamicI18n() {
+  const active = document.activeElement;
+  if (active && active.closest && active.closest(".tab-panel") && (active.tagName === "INPUT" || active.tagName === "SELECT")) {
+    active.dispatchEvent(new Event("change"));
+  }
+  renderBrowserCentralSelect();
+  renderOpcuaStatusText();
+  if (configFilesEmpty && configFileSelect && configFileSelect.options[0] && configFileSelect.options[0].value === "") {
+    configFileSelect.options[0].textContent = t("collector.config.noJsonFiles");
+  }
+  if (lastResultState && lastResultState.key) {
+    setResultKey(lastResultState.key, lastResultState.params, lastResultState.kind);
+  }
+  if (browseList) {
+    browseList.querySelectorAll('button[data-role="add-point"]').forEach((btn) => {
+      btn.textContent =
+        btn.dataset.added === "true"
+          ? t("collector.config.btnAddedPoint")
+          : t("collector.config.btnAddToPoints");
+    });
+    browseList.querySelectorAll('button[data-role="expand"]').forEach((btn) => {
+      btn.textContent =
+        btn.dataset.expanded === "true"
+          ? t("collector.config.btnCollapse")
+          : t("collector.config.btnExpand");
+    });
+  }
+  if (multiSelectModal) {
+    multiSelectModal.refreshLabels();
+  }
+  if (groupConfigModal) {
+    groupConfigModal.refreshLabels();
+  }
+  rerender();
+}
+
+window.SdI18n?.onChange?.(() => {
+  refreshCollectorConfigDynamicI18n();
+});
+
 document.getElementById("btn-refresh-files").addEventListener("click", () => {
-  refreshFileList({ showFeedback: true }).catch((error) => setResult(error.message));
+  refreshFileList({ showFeedback: true }).catch((error) => setResult(error.message, "error"));
 });
 document.getElementById("btn-load-file").addEventListener("click", () => {
-  loadConfigFile().catch((error) => setResult(error.message));
+  loadConfigFile().catch((error) => setResult(error.message, "error"));
 });
 document.getElementById("btn-load-template").addEventListener("click", () => {
-  loadTemplate().catch((error) => setResult(error.message));
+  loadTemplate().catch((error) => setResult(error.message, "error"));
 });
 document.getElementById("btn-validate").addEventListener("click", () => {
-  validateTemplate().catch((error) => setResult(error.message));
+  validateTemplate().catch((error) => setResult(error.message, "error"));
 });
 document.getElementById("btn-save-file").addEventListener("click", () => {
-  saveCurrentFile().catch((error) => setResult(error.message));
+  saveCurrentFile().catch((error) => setResult(error.message, "error"));
 });
 document.getElementById("btn-delete-file").addEventListener("click", () => {
-  deleteCurrentFile().catch((error) => setResult(error.message));
+  deleteCurrentFile().catch((error) => setResult(error.message, "error"));
 });
 document.getElementById("btn-connect").addEventListener("click", () => {
-  connectOpcua().catch((error) => setResult(error.message));
+  connectOpcua().catch((error) => setResult(error.message, "error"));
 });
 document.getElementById("btn-disconnect").addEventListener("click", () => {
-  disconnectOpcua().catch((error) => setResult(error.message));
+  disconnectOpcua().catch((error) => setResult(error.message, "error"));
 });
 document.getElementById("btn-browse").addEventListener("click", () => {
-  browseOpcua().catch((error) => setResult(error.message));
+  browseOpcua().catch((error) => setResult(error.message, "error"));
 });
 if (centralEndpointSelect) {
   centralEndpointSelect.addEventListener("change", () => {
@@ -1999,5 +2161,5 @@ loadPageState();
 renderBrowserCentralSelect();
 rerender();
 loadCentralOpcuaEndpoints().catch(() => {});
-refreshFileList().catch((error) => setResult(error.message));
+refreshFileList().catch((error) => setResult(error.message, "error"));
 window.addEventListener("beforeunload", savePageState);

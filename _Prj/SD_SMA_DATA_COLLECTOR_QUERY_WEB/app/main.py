@@ -55,12 +55,13 @@ COMMON_ROOT = BASE_DIR.parent / "SD_SMA_COMMON"
 if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
+from sd_sma_common.language_manager import install_language_routes
 from sd_sma_common.opcua_manager import default_config_store as default_opcua_config_store
 from sd_sma_common.session_bridge import install_session_middleware
 from sd_sma_common.runtime_paths import resolve_data_root, runtime_path
 from sd_sma_common.database_settings import database_credentials_from_env
 
-AUTH_EXEMPT_PATHS = {"/api/health"}
+AUTH_EXEMPT_PATHS = {"/api/health", "/api/i18n/state"}
 
 # dict_ 前缀表由 data_collector 的 groups[].dict_fields 配置自动建表/自动填充
 DICT_TABLE_PREFIX = "dict_"
@@ -235,6 +236,7 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "app" / "static")), na
 _COMMON_WEB = COMMON_ROOT / "sd_sma_common" / "web"
 if _COMMON_WEB.is_dir():
     app.mount("/common", StaticFiles(directory=str(_COMMON_WEB)), name="common")
+install_language_routes(app)
 install_session_middleware(app, exempt=AUTH_EXEMPT_PATHS)
 
 

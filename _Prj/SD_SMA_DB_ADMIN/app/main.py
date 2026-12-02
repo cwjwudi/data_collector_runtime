@@ -33,10 +33,11 @@ if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
 from sd_sma_common import FilesystemBrowser, FilesystemBrowserError, windows_removable_roots
+from sd_sma_common.language_manager import install_language_routes
 from sd_sma_common.session_bridge import install_session_middleware
 from sd_sma_common.runtime_paths import resolve_data_root, runtime_path, sqlite_name
 
-AUTH_EXEMPT_PATHS = {"/api/health"}
+AUTH_EXEMPT_PATHS = {"/api/health", "/api/i18n/state"}
 BACKUP_DIR_ENV = "SD_SMA_DB_ADMIN_BACKUP_DIR"
 JOB_LOGGER = logging.getLogger("sd_sma.db_admin.job")
 
@@ -1861,6 +1862,7 @@ configure_console_logging()
 app = FastAPI(title="SD SMA DB Admin", version="0.1.0", lifespan=_app_lifespan)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "app" / "static")), name="static")
 app.mount("/common", StaticFiles(directory=str(COMMON_ROOT / "sd_sma_common" / "web")), name="common")
+install_language_routes(app)
 install_session_middleware(app, exempt=AUTH_EXEMPT_PATHS)
 
 

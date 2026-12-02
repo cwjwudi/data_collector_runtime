@@ -445,7 +445,9 @@ function managedFileMeta(item) {
   const origin = item.scope === 'table' && item.table
     ? SdI18n.t('dbAdmin.managedFileMeta.text1', { value1: item.database || '', value2: item.table })
     : (item.database ? SdI18n.t('dbAdmin.managedFileMeta.text2', { value1: item.database }) : (item.scope === 'external' ? SdI18n.t('dbAdmin.managedFileMeta.text3') : SdI18n.t('dbAdmin.managedFileMeta.text4')));
-  return SdI18n.t('dbAdmin.managedFileMeta.text6', { value1: String(item.kind || '').toUpperCase(), value2: origin, value3: formatBytes(item.size || 0), value4: item.completed_at || item.modified_at || SdI18n.t('dbAdmin.managedFileMeta.text5') });
+  const rawTime = item.completed_at || item.modified_at || '';
+  const displayTime = rawTime ? SdI18n.formatDateTime(rawTime) : SdI18n.t('dbAdmin.managedFileMeta.text5');
+  return SdI18n.t('dbAdmin.managedFileMeta.text6', { value1: String(item.kind || '').toUpperCase(), value2: origin, value3: formatBytes(item.size || 0), value4: displayTime });
 }
 
 function selectedManagedFileList() {
@@ -1002,5 +1004,13 @@ async function init() {
   await loadManagedRoots();
   renderManagedSelection();
 }
+
+SdI18n.onChange(() => {
+  renderManagedEntries();
+  renderManagedSelection();
+  refreshJobs().catch(() => {});
+  loadServerBackups().catch(() => {});
+  loadServerCsvExports().catch(() => {});
+});
 
 init().catch(err => showStatusBar(err.message, 'error'));
