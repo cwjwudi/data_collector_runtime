@@ -97,7 +97,7 @@ await find('[data-apply]').click();
 assert.equal(overlay.hidden, true); assert.equal(document.activeElement, el('trigger'));
 assert.equal(el('start').value, '2028-02-29T12:30:45');
 assert.equal(el('end').value, '2028-02-29T13:30:46'); assert.equal(changes, 4);
-assert.match(el('summary').textContent, /2028-02-29 12:30:45/);
+assert.match(el('summary').textContent, /2028\/02\/29 12:30:45/);
 
 // 不存在的日期和倒序范围都不写回页面。
 el('trigger').click(); digits('20270229'); await find('[data-apply]').click();
@@ -155,7 +155,7 @@ await find('[data-apply]').click();
 assert.equal(overlay.hidden, false); assert.equal(changes, beforeChanges);
 assert.equal(el('start').value, '2026-10-21T22:11:27');
 assert.equal(el('end').value, '2026-10-28T22:11:27');
-assert.equal(error(), '超限，开始改为 2026-10-27 22:11:27，再点应用');
+assert.equal(error(), '超限，开始改为 2026/10/27 22:11:27，再点应用');
 assert.equal(find('.touch-time-duration').textContent, '共 1天 0小时 0分 0秒');
 assert.equal(fields[2].querySelector('b').textContent, '27');
 await find('[data-apply]').click();

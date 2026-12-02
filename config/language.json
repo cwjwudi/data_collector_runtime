@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "mode": "opcua",
+  "manual_lang": "zh-CN",
+  "opcua": {
+    "endpoint_ref": "",
+    "node_id": "ns=6;s=::AsGlobalPV:gDataSQLOperate.Language",
+    "poll_interval_s": 2.0
+  }
+}

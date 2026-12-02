@@ -478,6 +478,17 @@ function resolveHeader(displayMeta, lang) {
   return zh;
 }
 
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+function formatCellValue(value) {
+  if (value == null) return '';
+  const text = String(value);
+  if (ISO_DATETIME_RE.test(text) && window.SdI18n && typeof window.SdI18n.formatDateTime === 'function') {
+    return window.SdI18n.formatDateTime(text);
+  }
+  return text;
+}
+
 function renderTable(columns, displayColumns, rows) {
   const table = document.getElementById('resultTable');
   table.innerHTML = '';
@@ -503,7 +514,7 @@ function renderTable(columns, displayColumns, rows) {
     const tr = document.createElement('tr');
     for (const c of columns) {
       const td = document.createElement('td');
-      td.textContent = row[c] == null ? '' : String(row[c]);
+      td.textContent = formatCellValue(row[c]);
       tr.appendChild(td);
     }
     tbody.appendChild(tr);
@@ -606,6 +617,38 @@ for (const [id, preset] of Object.entries(quickRangePresets)) {
   document.getElementById(id).addEventListener('click', () => applyQuickRange(preset, id));
 }
 
+function refreshDynamicI18n() {
+  const condSel = document.getElementById('queryCondition');
+  if (condSel && condSel.options && condSel.options[0] && condSel.options[0].value === '') {
+    condSel.options[0].textContent = t('query.condition.none');
+  }
+  const valEl = document.getElementById('queryConditionValue');
+  if (valEl) {
+    if (valEl.tagName === 'INPUT') {
+      valEl.placeholder = t('query.condition.keyword');
+      valEl.setAttribute('aria-label', t('query.condition.keyword'));
+    } else if (valEl.options && valEl.options[0] && valEl.options[0].value === '') {
+      valEl.options[0].textContent = t('query.condition.valuePlaceholder');
+    }
+  }
+  timeRangePicker?.refresh();
+  if (lastResultData) {
+    renderTable(
+      lastResultData.columns || [],
+      lastResultData.display_columns || [],
+      lastResultData.rows || [],
+    );
+    updatePageInfo(
+      lastResultData.total,
+      currentPage,
+      lastResultData.page_size || getCurrentPageSize(),
+      hasMore,
+    );
+  } else {
+    updatePageInfo(null, currentPage, getCurrentPageSize(), hasMore);
+  }
+}
+
 async function initQueryPage() {
   timeRangePicker = window.TouchTimeRange.attach({
     idPrefix: 'query-time',
@@ -614,6 +657,9 @@ async function initQueryPage() {
     triggerId: 'btnPreciseTime',
     summaryId: 'queryTimeSummary',
   });
+  if (window.SdI18n && typeof window.SdI18n.onChange === 'function') {
+    window.SdI18n.onChange(refreshDynamicI18n);
+  }
   await loadViews();
   enableButtonClickFeedback();
   const saved = loadSavedQueryPageState();

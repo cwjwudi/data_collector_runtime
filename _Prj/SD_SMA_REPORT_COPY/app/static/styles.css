@@ -361,9 +361,9 @@ th {
   text-align: left;
 }
 
-.folder-link::before {
-  content: "[文件夹] ";
+.folder-badge {
   color: #2563eb;
+  margin-right: 4px;
 }
 
 .folder-nav-btn:disabled {

@@ -170,3 +170,14 @@ async function revealManagedCredentials() {
 
 $('managedCredentialsHide').onclick = clearManagedCredentials;
 document.querySelectorAll('.nav, #lockButton').forEach(node => node.addEventListener('click', clearManagedCredentials));
+SdI18n.onChange(() => {
+  if (!state.database) return;
+  const current = state.database;
+  const binding = current.binding;
+  $('databaseCurrent').textContent = current.error || (current.configuration_required ? SdI18n.t('launcher.database.configurationRequired') : current.legacy ? SdI18n.t('launcher.database.legacy') :
+    binding?.mode === 'managed' ? SdI18n.t('launcher.database.managed') : SdI18n.t('launcher.database.external'));
+  renderDatabaseOutboxes(current.outboxes || []);
+  const newOpt = $('databaseProfile').options[0];
+  if (newOpt && newOpt.value === '') newOpt.textContent = SdI18n.t('launcher.database.newProfile');
+  if (current.last_result) showDatabaseResult(current.last_result);
+});

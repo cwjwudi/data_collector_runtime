@@ -38,6 +38,14 @@
     return `${parts.slice(0, 3).join("-")}${separator}${parts.slice(3).join(":")}`;
   }
 
+  function formatDisplayParts(parts) {
+    const iso = formatParts(parts, " ");
+    if (global.SdI18n && typeof global.SdI18n.formatDateTime === "function") {
+      return global.SdI18n.formatDateTime(iso);
+    }
+    return iso;
+  }
+
   function formatDuration(milliseconds) {
     const total = Math.max(0, Math.floor(milliseconds / 1000));
     return t('query.time.duration', { days: Math.floor(total / 86400),
@@ -104,12 +112,40 @@
     const draft = { start: [], end: [] };
     let side = "start", part = 0, typing = false;
 
+    function updateDialogChrome() {
+      const dialog = overlay.querySelector(".touch-time-dialog");
+      if (dialog) dialog.setAttribute("aria-label", t('query.time.title'));
+      for (const button of overlay.querySelectorAll("[data-side]")) {
+        const span = button.querySelector("span");
+        if (span) span.textContent = sideLabel(button.dataset.side);
+      }
+      const segmentGroups = overlay.querySelectorAll(".touch-time-segments");
+      if (segmentGroups[0]) segmentGroups[0].setAttribute("aria-label", t('query.time.date'));
+      if (segmentGroups[1]) segmentGroups[1].setAttribute("aria-label", t('query.time.clock'));
+      const currentLabels = labels();
+      for (const button of partButtons) {
+        const span = button.querySelector("span");
+        if (span) span.textContent = currentLabels[Number(button.dataset.part)];
+      }
+      const keypad = overlay.querySelector(".touch-time-keypad");
+      if (keypad) keypad.setAttribute("aria-label", t('query.time.keypad'));
+      const backBtn = overlay.querySelector("[data-back]");
+      if (backBtn) {
+        backBtn.setAttribute("aria-label", t('query.time.backAria'));
+        backBtn.textContent = t('query.time.back');
+      }
+      const cancelBtn = overlay.querySelector("[data-cancel]");
+      if (cancelBtn) cancelBtn.textContent = t('query.time.cancel');
+      const applyBtn = overlay.querySelector("[data-apply]");
+      if (applyBtn) applyBtn.textContent = t('query.time.apply');
+    }
+
     function renderEditor() {
       for (const button of overlay.querySelectorAll("[data-side]")) {
         button.setAttribute("aria-pressed", String(button.dataset.side === side));
       }
       for (const value of overlay.querySelectorAll("[data-summary]")) {
-        value.textContent = formatParts(draft[value.dataset.summary]);
+        value.textContent = formatDisplayParts(draft[value.dataset.summary]);
       }
       for (const button of partButtons) {
         const index = Number(button.dataset.part);
@@ -165,7 +201,7 @@
       const start = parseLocalValue(startInput.value), end = parseLocalValue(endInput.value);
       summary.classList.toggle("is-empty", !start || !end);
       summary.textContent = start && end ? t('query.time.summary', {
-        start: formatParts(dateParts(start)), end: formatParts(dateParts(end)), duration: formatDuration(end - start),
+        start: formatDisplayParts(dateParts(start)), end: formatDisplayParts(dateParts(end)), duration: formatDuration(end - start),
       }) : t('query.time.empty');
     }
 
@@ -232,7 +268,7 @@
             draft.start = dateParts(new Date(end.getTime() - maxWindow));
             side = "start"; part = 0; typing = false;
             renderEditor();
-            error.textContent = t('query.time.adjusted', { start: formatParts(draft.start) });
+            error.textContent = t('query.time.adjusted', { start: formatDisplayParts(draft.start) });
           } else { setRange(start, end); close(); }
         } catch {
           error.textContent = t('query.time.limitFailed');
@@ -257,6 +293,13 @@
     for (const input of [startInput, endInput]) {
       input.addEventListener("input", refresh);
       input.addEventListener("change", refresh);
+    }
+    if (global.SdI18n && typeof global.SdI18n.onChange === "function") {
+      global.SdI18n.onChange(() => {
+        updateDialogChrome();
+        refresh();
+        if (!overlay.hidden) renderEditor();
+      });
     }
     refresh();
     return {

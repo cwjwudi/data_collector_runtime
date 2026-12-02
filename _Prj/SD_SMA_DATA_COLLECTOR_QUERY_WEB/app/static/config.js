@@ -96,12 +96,12 @@ function renderOpcuaNodeList() {
     wrap.className = 'row';
     wrap.dataset.nodeIndex = String(index);
     const nameLabel = document.createElement('label');
-    nameLabel.textContent = '名称';
+    nameLabel.textContent = SdI18n.t('query.config.js.nameLabel');
     const nameInput = document.createElement('input');
     nameInput.type = 'text';
     nameInput.dataset.field = 'name';
     nameInput.value = row.name || '';
-    nameInput.placeholder = '例如心跳';
+    nameInput.placeholder = SdI18n.t('query.config.js.nodeNamePlaceholder');
     const nodeLabel = document.createElement('label');
     nodeLabel.textContent = 'NodeId';
     const nodeInput = document.createElement('input');
@@ -112,7 +112,7 @@ function renderOpcuaNodeList() {
     nodeInput.placeholder = 'ns=6;s=::DataRev:bHeartBeat';
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
-    removeButton.textContent = '删除';
+    removeButton.textContent = SdI18n.t('query.config.js.deleteBtn');
     removeButton.addEventListener('click', () => {
       syncOpcuaNodesFromDom();
       opcuaNodes.splice(index, 1);
@@ -129,10 +129,10 @@ function addOpcuaNode(name, nodeId) {
   const nextName = String(name || '').trim();
   const nextId = String(nodeId || '').trim();
   if (nextId && opcuaNodes.some(row => row.node_id === nextId)) {
-    throw new Error(`点位已存在: ${nextId}`);
+    throw new Error(SdI18n.t('query.config.js.nodeExists', { id: nextId }));
   }
   if (nextName && opcuaNodes.some(row => row.name === nextName)) {
-    throw new Error(`点位名称已存在: ${nextName}`);
+    throw new Error(SdI18n.t('query.config.js.nodeNameExists', { name: nextName }));
   }
   opcuaNodes.push({ name: nextName, node_id: nextId });
   renderOpcuaNodeList();
@@ -147,13 +147,13 @@ function renderOpcuaBrowseNodes(items, container) {
     const addButton = document.createElement('button');
     addButton.type = 'button';
     addButton.className = 'node-button';
-    addButton.textContent = '加入点位';
+    addButton.textContent = SdI18n.t('query.config.js.addNodeBtn');
     addButton.addEventListener('click', () => {
       try {
         addOpcuaNode(item.display_name || item.node_id, item.node_id);
         addButton.disabled = true;
-        addButton.textContent = '已加入';
-        setHintMessage('opcuaNodeHint', `已加入 ${item.display_name || item.node_id}`, 'ok');
+        addButton.textContent = SdI18n.t('query.config.js.addedNodeBtn');
+        setHintMessage('opcuaNodeHint', SdI18n.t('query.config.js.addedNodeHint', { name: item.display_name || item.node_id }), 'ok');
       } catch (err) {
         setHintMessage('opcuaNodeHint', err.message || String(err));
       }
@@ -166,11 +166,11 @@ function renderOpcuaBrowseNodes(items, container) {
       const expandButton = document.createElement('button');
       expandButton.type = 'button';
       expandButton.className = 'node-button';
-      expandButton.textContent = '展开';
+      expandButton.textContent = SdI18n.t('query.config.js.expand');
       expandButton.addEventListener('click', () => {
         if (!children.hidden) {
           children.hidden = true;
-          expandButton.textContent = '展开';
+          expandButton.textContent = SdI18n.t('query.config.js.expand');
           return;
         }
         const load = children.dataset.loaded
@@ -180,7 +180,7 @@ function renderOpcuaBrowseNodes(items, container) {
           });
         load.then(() => {
           children.hidden = false;
-          expandButton.textContent = '收起';
+          expandButton.textContent = SdI18n.t('query.config.js.collapse');
         }).catch(err => setHintMessage('opcuaNodeHint', err.message || String(err)));
       });
       li.append(expandButton, children);
@@ -189,7 +189,7 @@ function renderOpcuaBrowseNodes(items, container) {
   }
   if (!items.length) {
     const li = document.createElement('li');
-    li.textContent = '没有子节点';
+    li.textContent = SdI18n.t('query.config.js.noChildNodes');
     container.appendChild(li);
   }
 }
@@ -434,7 +434,10 @@ function fillOpcuaForm(data) {
   document.getElementById('appOpcuaUsername').value = settings.username || '';
   const passwordInput = document.getElementById('appOpcuaPassword');
   passwordInput.value = '';
-  passwordInput.placeholder = settings.password_configured ? '已配置；留空保持不变' : '输入 OPC UA 密码';
+  passwordInput.dataset.configured = settings.password_configured ? '1' : '';
+  passwordInput.placeholder = settings.password_configured
+    ? SdI18n.t('query.config.js.pwdConfigured')
+    : SdI18n.t('query.config.js.pwdPlaceholder');
   document.getElementById('appOpcuaClearPassword').checked = false;
   syncOpcuaCentralInputState();
   document.getElementById('appOpcuaHeartbeatNode').value = settings.heartbeat_node || '';
@@ -460,7 +463,7 @@ async function fetchJson(url, opts) {
   if (!resp.ok) {
     const detail = data.detail || data.message || JSON.stringify(data);
     if (resp.status === 404) {
-      throw new Error(`${detail}（接口不存在，请重启 Query Web 服务后再试）`);
+      throw new Error(SdI18n.t('query.config.js.apiNotFound', { detail }));
     }
     throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
   }
@@ -474,6 +477,8 @@ function setHintMessage(elementId, message, tone = 'warn') {
   el.className = tone === 'ok' ? 'muted ok' : 'muted warn';
 }
 
+let lastConfigStatusTime = null;
+
 function setConfigStatus(message, tone = 'ok') {
   const bar = document.getElementById('configStatusBar');
   const messageEl = document.getElementById('configStatusMessage');
@@ -481,14 +486,15 @@ function setConfigStatus(message, tone = 'ok') {
   if (!bar || !messageEl || !timeEl) return;
   bar.dataset.tone = tone;
   messageEl.textContent = message;
-  timeEl.textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  lastConfigStatusTime = new Date();
+  timeEl.textContent = SdI18n.formatDateTime(lastConfigStatusTime);
 }
 
 function catchHintError(hintId) {
   return (err) => {
     const message = err?.message || String(err);
     setHintMessage(hintId, message);
-    setConfigStatus(`操作失败：${message}`, 'error');
+    setConfigStatus(SdI18n.t('query.config.js.opFailed', { msg: message }), 'error');
   };
 }
 
@@ -636,18 +642,36 @@ function refreshConditionBindOptions() {
   for (const wrap of host.querySelectorAll('[data-condition-index]')) {
     const select = wrap.querySelector('[data-field="bind_field"]');
     const preferred = select.value || '';
-    fillConditionSelect(select, availableColumns, preferred, '绑定列', '当前基准表没有此列');
+    fillConditionSelect(
+      select,
+      availableColumns,
+      preferred,
+      SdI18n.t('query.config.js.bindCol'),
+      SdI18n.t('query.config.js.bindColMissing'),
+    );
   }
 }
 
 async function loadConditionSourceFields(tableName, fieldSelect, preferredField) {
-  fillConditionSelect(fieldSelect, [], preferredField, '来源字段');
+  fillConditionSelect(fieldSelect, [], preferredField, SdI18n.t('query.config.js.sourceField'));
   if (!tableName) return;
   try {
     const meta = await fetchJson('/api/meta/columns?table=' + encodeURIComponent(tableName));
-    fillConditionSelect(fieldSelect, meta.columns || [], preferredField, '来源字段', '来源表中不存在');
+    fillConditionSelect(
+      fieldSelect,
+      meta.columns || [],
+      preferredField,
+      SdI18n.t('query.config.js.sourceField'),
+      SdI18n.t('query.config.js.sourceFieldMissing'),
+    );
   } catch (_) {
-    fillConditionSelect(fieldSelect, [], preferredField, '来源字段', '来源表暂不可读');
+    fillConditionSelect(
+      fieldSelect,
+      [],
+      preferredField,
+      SdI18n.t('query.config.js.sourceField'),
+      SdI18n.t('query.config.js.sourceTableUnreadable'),
+    );
   }
 }
 
@@ -660,12 +684,12 @@ function renderQueryConditionEditor() {
     wrap.dataset.conditionIndex = String(index);
 
     const nameLabel = document.createElement('label');
-    nameLabel.textContent = '名称';
+    nameLabel.textContent = SdI18n.t('query.config.js.nameLabel');
     const nameInput = document.createElement('input');
     nameInput.type = 'text';
     nameInput.dataset.field = 'name';
     nameInput.value = row.name || '';
-    nameInput.placeholder = '例如批次号';
+    nameInput.placeholder = SdI18n.t('query.config.js.condNamePlaceholder');
 
     const methodLabel = document.createElement('label');
     methodLabel.textContent = SdI18n.t('query.condition.method');
@@ -676,31 +700,37 @@ function renderQueryConditionEditor() {
     methodSelect.value = row.method || 'eq';
 
     const tableLabel = document.createElement('label');
-    tableLabel.textContent = '来源表';
+    tableLabel.textContent = SdI18n.t('query.config.js.sourceTable');
     const tableSelect = document.createElement('select');
     tableSelect.dataset.field = 'source_table';
     fillConditionSelect(
       tableSelect,
       conditionSourceTables,
       row.source_table || '',
-      '来源表',
-      '当前数据库不存在',
+      SdI18n.t('query.config.js.sourceTable'),
+      SdI18n.t('query.config.js.sourceTableMissing'),
     );
 
     const fieldLabel = document.createElement('label');
-    fieldLabel.textContent = '来源字段';
+    fieldLabel.textContent = SdI18n.t('query.config.js.sourceField');
     const fieldSelect = document.createElement('select');
     fieldSelect.dataset.field = 'source_field';
 
     const bindLabel = document.createElement('label');
-    bindLabel.textContent = '绑定列';
+    bindLabel.textContent = SdI18n.t('query.config.js.bindCol');
     const bindSelect = document.createElement('select');
     bindSelect.dataset.field = 'bind_field';
-    fillConditionSelect(bindSelect, availableColumns, row.bind_field || '', '绑定列', '当前基准表没有此列');
+    fillConditionSelect(
+      bindSelect,
+      availableColumns,
+      row.bind_field || '',
+      SdI18n.t('query.config.js.bindCol'),
+      SdI18n.t('query.config.js.bindColMissing'),
+    );
 
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
-    removeButton.textContent = '删除';
+    removeButton.textContent = SdI18n.t('query.config.js.deleteBtn');
     removeButton.addEventListener('click', () => {
       conditionsDirty = true;
       readConditionRowsFromDom();
@@ -759,7 +789,7 @@ function resolveProfileConditions(viewName, group) {
   }
   return {
     conditions: [{
-      name: '批次号',
+      name: SdI18n.t('query.config.js.legacyBatchName'),
       source_table: sourceTable,
       source_field: sourceField,
       bind_field: bindField,
@@ -802,13 +832,13 @@ async function showQueryConditionsForGroup(group) {
   const hint = document.getElementById('queryConditionHint');
   const count = queryConditionRows.length;
   if (resolved.scope === 'group') {
-    hint.textContent = `分组 ${group} 已保存 ${count} 条查询条件`;
+    hint.textContent = SdI18n.t('query.config.js.condSaved', { group, count });
     hint.className = 'muted ok';
   } else if (count) {
-    hint.textContent = `分组 ${group} 尚未保存查询条件列表，当前显示由原批次号来源生成。保存后以本列表为准。`;
+    hint.textContent = SdI18n.t('query.config.js.condLegacy', { group });
     hint.className = 'muted warn';
   } else {
-    hint.textContent = `分组 ${group} 尚未保存查询条件。`;
+    hint.textContent = SdI18n.t('query.config.js.condNone', { group });
     hint.className = 'muted warn';
   }
 }
@@ -820,7 +850,7 @@ function applyConditionsToProfile() {
   for (const [index, row] of conditions.entries()) {
     if (!row.name || !row.bind_field || (row.method !== "contains" && (!row.source_table || !row.source_field))) {
       activateConfigTab('groups');
-      throw new Error(`分组 ${loadedConditionGroup} 的第 ${index + 1} 条查询条件需要名称、来源表、来源字段和绑定列`);
+      throw new Error(SdI18n.t('query.config.js.condIncomplete', { group: loadedConditionGroup, index: index + 1 }));
     }
   }
   const view = ensureProfileView(viewName);
@@ -873,10 +903,10 @@ async function loadAppSettings() {
   if (!currentProfile) await loadWorkingProfile();
   fillAppSettingsForm(currentProfile.app_settings || {});
   fillOpcuaForm(currentProfile.opcua || {});
-  document.getElementById('appSettingsHint').textContent = '已加载数据库设定（数据库与查询限制）';
+  document.getElementById('appSettingsHint').textContent = SdI18n.t('query.config.js.dbLoaded');
   const opcuaHint = document.getElementById('opcuaSettingsHint');
   if (opcuaHint) {
-    opcuaHint.textContent = '已加载 OPCUA设定（连接、轮询间隔与心跳）';
+    opcuaHint.textContent = SdI18n.t('query.config.js.opcuaLoaded');
   }
 }
 
@@ -902,7 +932,9 @@ async function loadConfigProfiles() {
   const profiles = data.profiles || [];
   fillConfigProfileSelect(document.getElementById('configProfileSelect'), profiles, currentConfigProfile);
   document.getElementById('configProfileHint').textContent =
-    currentConfigProfile ? `当前文件: ${currentConfigProfile}` : '未找到可用 config';
+    currentConfigProfile
+      ? SdI18n.t('query.config.js.currentFile', { file: currentConfigProfile })
+      : SdI18n.t('query.config.js.noConfig');
 }
 
 async function switchConfigProfile(sourceSelectId) {
@@ -915,20 +947,22 @@ async function switchConfigProfile(sourceSelectId) {
     body: JSON.stringify({ filename }),
   });
   currentConfigProfile = result.active || filename;
-  await reloadActiveConfigData(`已激活并加载 config: ${currentConfigProfile}`);
+  await reloadActiveConfigData(SdI18n.t('query.config.js.activatedConfig', { file: currentConfigProfile }));
 }
 
 async function refreshConfigProfiles() {
   await loadConfigProfiles();
   document.getElementById('configProfileHint').textContent =
-    currentConfigProfile ? `config 列表已刷新，当前加载: ${currentConfigProfile}` : '未找到可用 config';
+    currentConfigProfile
+      ? SdI18n.t('query.config.js.refreshedConfig', { file: currentConfigProfile })
+      : SdI18n.t('query.config.js.noConfig');
 }
 
 async function createConfigProfile() {
   const filename = await showNameModal(suggestConfigBaseName());
   const hint = document.getElementById('configProfileHint');
   if (!filename) {
-    hint.textContent = '已取消新建';
+    hint.textContent = SdI18n.t('query.config.js.createCancelled');
     return;
   }
 
@@ -938,7 +972,7 @@ async function createConfigProfile() {
     body: JSON.stringify({ filename }),
   });
   currentConfigProfile = result.active || filename;
-  await reloadActiveConfigData(`已新建配置文件: ${currentConfigProfile}`);
+  await reloadActiveConfigData(SdI18n.t('query.config.js.createdConfig', { file: currentConfigProfile }));
 }
 
 function suggestConfigBaseName() {
@@ -960,25 +994,25 @@ async function deleteCurrentConfigProfile() {
   const filename = (document.getElementById('configProfileSelect').value || currentConfigProfile || '').trim();
   const hint = document.getElementById('configProfileHint');
   if (!filename) {
-    hint.textContent = '没有可删除的 config';
+    hint.textContent = SdI18n.t('query.config.js.noDeletableConfig');
     return;
   }
 
   const confirmed = await showConfirmModal({
-    title: '删除确认（1/2）',
-    message: `确认删除配置文件 ${filename} 吗？`,
+    title: SdI18n.t('query.config.js.deleteConfirm1Title'),
+    message: SdI18n.t('query.config.js.deleteProfileMsg1', { file: filename }),
   });
   if (!confirmed) {
-    hint.textContent = '已取消删除';
+    hint.textContent = SdI18n.t('query.config.js.deleteCancelled');
     return;
   }
 
   const confirmedAgain = await showConfirmModal({
-    title: '删除确认（2/2）',
-    message: `二次确认：删除后不可恢复，是否继续删除 ${filename}？`,
+    title: SdI18n.t('query.config.js.deleteConfirm2Title'),
+    message: SdI18n.t('query.config.js.deleteProfileMsg2', { file: filename }),
   });
   if (!confirmedAgain) {
-    hint.textContent = '已取消删除';
+    hint.textContent = SdI18n.t('query.config.js.deleteCancelled');
     return;
   }
 
@@ -988,11 +1022,11 @@ async function deleteCurrentConfigProfile() {
     body: JSON.stringify({ filename }),
   });
   currentConfigProfile = result.active || '';
-  await reloadActiveConfigData(`已删除 config: ${filename}；当前加载: ${currentConfigProfile || '-'}`);
+  await reloadActiveConfigData(SdI18n.t('query.config.js.deletedConfig', { file: filename, active: currentConfigProfile || '-' }));
 }
 
 async function reloadActiveConfigData(message) {
-  setConfigStatus('正在读取配置文件及其全部设置…', 'working');
+  setConfigStatus(SdI18n.t('query.config.js.loadingAll'), 'working');
   safeStorageRemove(CONFIG_STATE_KEY);
   queryViews = {};
   availableColumns = [];
@@ -1012,7 +1046,7 @@ async function reloadActiveConfigData(message) {
   await refreshMetadataFromCurrentDatabase();
   await loadPluginConfig();
   document.getElementById('configProfileHint').textContent = message;
-  setConfigStatus(`读取成功：${message}`, 'ok');
+  setConfigStatus(SdI18n.t('query.config.js.loadOk', { msg: message }), 'ok');
 }
 
 function showNameModal(defaultBaseName = 'new_config') {
@@ -1023,7 +1057,7 @@ function showNameModal(defaultBaseName = 'new_config') {
     const cancelBtn = document.getElementById('name-modal-cancel');
     const confirmBtn = document.getElementById('name-modal-confirm');
 
-    hint.textContent = '文件后缀固定为 .json';
+    hint.textContent = SdI18n.t('query.config.js.jsonSuffixHint');
     input.value = defaultBaseName;
     overlay.style.display = 'flex';
     input.focus();
@@ -1045,11 +1079,11 @@ function showNameModal(defaultBaseName = 'new_config') {
     const onConfirm = () => {
       const raw = input.value.trim().replace(/\.json$/i, '');
       if (!raw) {
-        hint.textContent = '文件名不能为空';
+        hint.textContent = SdI18n.t('query.config.js.fileNameEmpty');
         return;
       }
       if (/[\\/:*?"<>|]/.test(raw)) {
-        hint.textContent = '文件名包含非法字符 \\ / : * ? " < > |';
+        hint.textContent = SdI18n.t('query.config.js.fileNameInvalid');
         return;
       }
       cleanup();
@@ -1085,7 +1119,7 @@ function showConfirmModal({ title, message }) {
     const cancelBtn = document.getElementById('confirm-modal-cancel');
     const confirmBtn = document.getElementById('confirm-modal-confirm');
 
-    modalTitle.textContent = title || '确认';
+    modalTitle.textContent = title || SdI18n.t('query.config.modal.confirmTitle');
     modalMessage.textContent = message || '';
     overlay.style.display = 'flex';
 
@@ -1139,7 +1173,7 @@ function clearGroupConfigEditor() {
   document.getElementById('availableColumns').innerHTML = '';
   document.getElementById('tableTimeField').innerHTML = '';
   document.getElementById('tableSortBy').innerHTML = '';
-  document.getElementById('schemaHint').textContent = '当前数据库下没有可用 group，请先检查连接设置。';
+  document.getElementById('schemaHint').textContent = SdI18n.t('query.config.js.noGroupsInDb');
   document.getElementById('schemaHint').className = 'muted warn';
   document.getElementById('columnEditorHint').textContent = '';
   renderOrderedColumns();
@@ -1202,15 +1236,15 @@ async function refreshMetadataFromCurrentDatabase() {
 function describePrune(prune) {
   const parts = [];
   if (prune?.removed_groups?.length) {
-    parts.push(`已去掉当前库不存在的分组 ${prune.removed_groups.join('、')}`);
+    parts.push(SdI18n.t('query.config.js.prunedGroups', { groups: prune.removed_groups.join(', ') }));
   }
   if (prune?.removed_plugin_modules?.length) {
-    parts.push(`已去掉配置页不编辑的插件模块 ${prune.removed_plugin_modules.join('、')}`);
+    parts.push(SdI18n.t('query.config.js.prunedModules', { modules: prune.removed_plugin_modules.join(', ') }));
   }
   if (prune && prune.database_reached === false) {
-    parts.push('数据库未连上，分组未按当前库清理');
+    parts.push(SdI18n.t('query.config.js.dbUnreached'));
   }
-  return parts.join('；');
+  return parts.join('; ');
 }
 
 async function saveWorkingProfile(options = {}) {
@@ -1243,8 +1277,8 @@ async function saveWorkingProfile(options = {}) {
     await refreshMetadataFromCurrentDatabase();
   }
   const pruneText = describePrune(result.prune);
-  const baseMessage = options.successMessage || '整份配置已写入当前文件';
-  const message = pruneText ? `${baseMessage}；${pruneText}` : baseMessage;
+  const baseMessage = options.successMessage || SdI18n.t('query.config.js.savedProfile');
+  const message = pruneText ? `${baseMessage}; ${pruneText}` : baseMessage;
   const dbHint = document.getElementById('appSettingsHint');
   if (dbHint && options.refreshMetadata) dbHint.textContent = message;
   setConfigStatus(message, result.prune?.database_reached === false ? 'warn' : 'ok');
@@ -1252,20 +1286,20 @@ async function saveWorkingProfile(options = {}) {
 }
 
 async function connectDatabase() {
-  document.getElementById('appSettingsHint').textContent = '正在把整份配置写入并连接数据库...';
+  document.getElementById('appSettingsHint').textContent = SdI18n.t('query.config.js.connectingDb');
   await saveWorkingProfile({
     refreshMetadata: true,
-    successMessage: '整份配置已写入，数据库已连接，分组已按当前库刷新',
+    successMessage: SdI18n.t('query.config.js.savedAndConnected'),
   });
   const check = await fetchJson('/api/db/check');
   document.getElementById('appSettingsHint').textContent =
-    `数据库连接成功（${check.database || '-'}），分组已刷新`;
+    SdI18n.t('query.config.js.dbConnected', { db: check.database || '-' });
 }
 
 async function testOpcuaConnection() {
   const hint = document.getElementById('opcuaSettingsHint') || document.getElementById('appSettingsHint');
   const payload = getOpcuaPayload();
-  hint.textContent = '正在测试 OPC UA 连接...';
+  hint.textContent = SdI18n.t('query.config.js.testingOpcua');
   hint.className = 'muted';
   try {
     const result = await fetchJson('/api/config/opcua', {
@@ -1274,12 +1308,12 @@ async function testOpcuaConnection() {
       body: JSON.stringify({ ...payload, test_only: true }),
     });
     const parts = [
-      result.message || 'OPC UA 连接成功',
+      result.message || SdI18n.t('query.config.js.opcuaConnectOk'),
       result.endpoint_url ? `endpoint=${result.endpoint_url}` : '',
       result.product_name ? `product=${result.product_name}` : '',
       result.namespace_count != null ? `namespaces=${result.namespace_count}` : '',
     ].filter(Boolean);
-    hint.textContent = parts.join('；');
+    hint.textContent = parts.join('; ');
     hint.className = 'muted ok';
   } catch (err) {
     hint.textContent = String(err?.message || err);
@@ -1310,7 +1344,7 @@ async function loadTables() {
   sel.innerHTML = '';
   for (const t of data.tables || []) {
     const kind = data.table_kinds?.[t] || '';
-    const label = kind === 'fixed' ? `${t}（固定表）` : t;
+    const label = kind === 'fixed' ? SdI18n.t('query.js.fixedTable', { table: t }) : t;
     appendOption(sel, t, label);
   }
   if (data.baseline_table && (data.tables || []).includes(data.baseline_table)) {
@@ -1321,15 +1355,23 @@ async function loadTables() {
   const partitionedCount = (data.tables || []).filter(t => data.table_kinds?.[t] === 'partitioned').length;
   const legacyCount = (data.tables || []).filter(t => data.table_kinds?.[t] === 'legacy_date').length;
   const kindSummary = [
-    fixedCount ? `固定表 ${fixedCount}` : '',
-    partitionedCount ? `年份分表 ${partitionedCount}` : '',
-    legacyCount ? `日表 ${legacyCount}` : '',
-  ].filter(Boolean).join('，');
+    fixedCount ? SdI18n.t('query.config.js.kindFixed', { count: fixedCount }) : '',
+    partitionedCount ? SdI18n.t('query.config.js.kindPartitioned', { count: partitionedCount }) : '',
+    legacyCount ? SdI18n.t('query.config.js.kindLegacy', { count: legacyCount }) : '',
+  ].filter(Boolean).join(', ');
   if (data.consistent) {
-    hint.textContent = `group=${group} 结构一致，共 ${data.tables.length} 张表${kindSummary ? `（${kindSummary}）` : ''}`;
+    hint.textContent = SdI18n.t('query.config.js.schemaConsistent', {
+      group,
+      count: data.tables.length,
+      summary: kindSummary ? ` (${kindSummary})` : '',
+    });
     hint.className = 'muted ok';
   } else {
-    hint.textContent = `group=${group} 检测到结构不一致，请选择基准表。当前基准：${data.baseline_table}${kindSummary ? `；${kindSummary}` : ''}`;
+    hint.textContent = SdI18n.t('query.config.js.schemaMismatch', {
+      group,
+      baseline: data.baseline_table,
+      summary: kindSummary ? `; ${kindSummary}` : '',
+    });
     hint.className = 'muted warn';
   }
   if (sel.value) {
@@ -1350,7 +1392,7 @@ function renderLabelTable() {
   const table = document.getElementById('columnLabelTable');
   table.innerHTML = '';
   const thead = document.createElement('thead');
-  thead.innerHTML = '<tr><th>字段名</th><th>English</th><th>中文</th></tr>';
+  thead.innerHTML = `<tr><th>${SdI18n.t('query.config.js.colFieldName')}</th><th>English</th><th>${SdI18n.t('query.lang.zh')}</th></tr>`;
   table.appendChild(thead);
   const tbody = document.createElement('tbody');
   for (const name of orderedColumns) {
@@ -1450,8 +1492,8 @@ async function loadTableConfig() {
   await showQueryConditionsForGroup(group);
   document.getElementById('columnEditorHint').textContent =
     cfg.columns.length
-      ? `当前编辑: view=${viewName}, group=${group}, 基准表=${baselineTable}, columns=${orderedColumns.length}`
-      : `当前编辑: view=${viewName}, group=${group}，尚未选择列`;
+      ? SdI18n.t('query.config.js.editingCols', { view: viewName, group, table: baselineTable, count: orderedColumns.length })
+      : SdI18n.t('query.config.js.editingNoCols', { view: viewName, group });
   saveConfigPageState();
 }
 
@@ -1510,26 +1552,26 @@ async function deleteGroupConfig() {
   const group = document.getElementById('editGroupName').value;
   const hint = document.getElementById('columnEditorHint');
   if (!viewName || !group) {
-    hint.textContent = '请先选择 view、group';
+    hint.textContent = SdI18n.t('query.config.js.selectViewGroup');
     hint.className = 'muted warn';
     return;
   }
 
   const confirmed = await showConfirmModal({
-    title: '删除确认（1/2）',
-    message: `确认删除当前 group 配置 view=${viewName}, group=${group} 吗？`,
+    title: SdI18n.t('query.config.js.deleteConfirm1Title'),
+    message: SdI18n.t('query.config.js.deleteGroupMsg1', { view: viewName, group }),
   });
   if (!confirmed) {
-    hint.textContent = '已取消删除';
+    hint.textContent = SdI18n.t('query.config.js.deleteCancelled');
     return;
   }
 
   const confirmedAgain = await showConfirmModal({
-    title: '删除确认（2/2）',
-    message: `二次确认：删除后不可恢复，是否继续删除 view=${viewName}, group=${group}？`,
+    title: SdI18n.t('query.config.js.deleteConfirm2Title'),
+    message: SdI18n.t('query.config.js.deleteGroupMsg2', { view: viewName, group }),
   });
   if (!confirmedAgain) {
-    hint.textContent = '已取消删除';
+    hint.textContent = SdI18n.t('query.config.js.deleteCancelled');
     return;
   }
 
@@ -1545,8 +1587,8 @@ async function deleteGroupConfig() {
   renderOrderedColumns();
   document.getElementById('columnEditorHint').textContent =
     hadGroup || hadBaseline
-      ? `已从当前配置去掉 group=${group}，点上方保存后写入文件`
-      : `当前配置里没有 group=${group}`;
+      ? SdI18n.t('query.config.js.removedGroup', { group })
+      : SdI18n.t('query.config.js.groupNotInConfig', { group });
   saveConfigPageState();
 }
 
@@ -1687,13 +1729,13 @@ window.addEventListener('scroll', () => {
 window.addEventListener('resize', hideOpcuaNodePicker);
 document.getElementById('btnBrowseOpcuaNodes').addEventListener('click', () => {
   const hint = document.getElementById('opcuaNodeHint');
-  hint.textContent = '正在浏览 OPC UA 节点...';
+  hint.textContent = SdI18n.t('query.config.js.browsingNodes');
   hint.className = 'muted';
   browseOpcuaNodes(
     document.getElementById('opcuaBrowseNodeId').value.trim(),
     document.getElementById('opcuaBrowseList'),
   ).then(() => {
-    hint.textContent = '已加载节点，点「加入点位」后可在其它 NodeId 框中下拉选择';
+    hint.textContent = SdI18n.t('query.config.js.browsedNodes');
     hint.className = 'muted ok';
   }).catch(err => setHintMessage('opcuaNodeHint', err.message || String(err)));
 });
@@ -1826,12 +1868,12 @@ function updatePluginTableListModeUi() {
   }
   if (cursorHint) {
     cursorHint.textContent = isAdvanced
-      ? 'OPC UA 模式已锁定，不可编辑'
-      : '可选；不选则按批次号反查主表';
+      ? SdI18n.t('query.config.js.opcuaModeLocked')
+      : SdI18n.t('query.config.plugins.cursorFieldHint');
   }
   const hint = document.getElementById('pluginTableListWritebackHint');
   if (hint && isAdvanced) {
-    hint.textContent = 'OPC UA 模式：批次号来自 PLC 节点，开批时间由主表反查。';
+    hint.textContent = SdI18n.t('query.config.js.opcuaModeBatchHint');
     hint.className = 'muted ok';
   }
 }
@@ -1942,7 +1984,7 @@ async function refreshPluginTableListColumnOptions(tableListCfg) {
   const bindGroup = document.getElementById('pluginBindGroup').value || '';
   if (!bindGroup) {
     renderPluginTableListColumnOptions([], tableListCfg || {});
-    hint.textContent = '请先选择 bind_group；批次列来自该 group 在「Group 与列」中的配置。';
+    hint.textContent = SdI18n.t('query.config.js.selectBindGroupBatch');
     hint.className = 'muted warn';
     updatePluginTableListModeUi();
     return [];
@@ -1951,19 +1993,19 @@ async function refreshPluginTableListColumnOptions(tableListCfg) {
     const columns = groupColumnDefsFromProfile(viewName, bindGroup);
     renderPluginTableListColumnOptions(columns, tableListCfg || collectPluginTableListWriteback());
     if (columns.length === 0) {
-      hint.textContent = `view=${viewName}, group=${bindGroup} 尚未配置列。`;
+      hint.textContent = SdI18n.t('query.config.js.groupNoColsShort', { view: viewName, group: bindGroup });
       hint.className = 'muted warn';
     } else if (isAdvanced) {
-      hint.textContent = 'OPC UA 模式：批次号来自 PLC 节点，开批时间由主表反查。';
+      hint.textContent = SdI18n.t('query.config.js.opcuaModeBatchHint');
       hint.className = 'muted ok';
     } else {
-      hint.textContent = `已加载 ${columns.length} 列，可配置批次列与开批时间列。`;
+      hint.textContent = SdI18n.t('query.config.js.loadedColsBatch', { count: columns.length });
       hint.className = 'muted ok';
     }
     updatePluginTableListModeUi();
     return columns;
   } catch (e) {
-    hint.textContent = `无法加载 group 列配置：${e.message || e}`;
+    hint.textContent = SdI18n.t('query.config.js.loadGroupColsFailed', { msg: e.message || e });
     hint.className = 'muted warn';
     return [];
   }
@@ -2094,7 +2136,7 @@ function ensurePluginModuleAndPage(moduleName, pageIndex) {
 async function updatePluginGroupHint(group) {
   const hint = document.getElementById('pluginGroupHint');
   if (!group) {
-    hint.textContent = '未选择 bind_group';
+    hint.textContent = SdI18n.t('query.config.js.noBindGroup');
     hint.className = 'muted';
     return;
   }
@@ -2103,16 +2145,28 @@ async function updatePluginGroupHint(group) {
     const tableCount = Array.isArray(data.tables) ? data.tables.length : 0;
     const baseline = data.baseline_table || '-';
     const fixedTables = (data.tables || []).filter(t => data.table_kinds?.[t] === 'fixed');
-    const fixedHint = fixedTables.length > 0 ? `，含固定表 ${fixedTables.join('、')}` : '';
+    const fixedHint = fixedTables.length > 0
+      ? SdI18n.t('query.config.js.fixedTablesHint', { tables: fixedTables.join(', ') })
+      : '';
     if (data.consistent) {
-      hint.textContent = `group=${group}，表数量=${tableCount}，基准表=${baseline}，结构一致${fixedHint}`;
+      hint.textContent = SdI18n.t('query.config.js.pluginGroupConsistent', {
+        group,
+        count: tableCount,
+        baseline,
+        fixedHint,
+      });
       hint.className = 'muted ok';
     } else {
-      hint.textContent = `group=${group}，表数量=${tableCount}，基准表=${baseline}，检测到结构不一致${fixedHint}`;
+      hint.textContent = SdI18n.t('query.config.js.pluginGroupMismatch', {
+        group,
+        count: tableCount,
+        baseline,
+        fixedHint,
+      });
       hint.className = 'muted warn';
     }
   } catch (e) {
-    hint.textContent = `group=${group} 信息读取失败：${e.message || e}`;
+    hint.textContent = SdI18n.t('query.config.js.pluginGroupLoadFailed', { group, msg: e.message || e });
     hint.className = 'muted warn';
   }
 }
@@ -2129,7 +2183,7 @@ function renderPluginOpcuaColumnTable(columns, writebackCfg) {
   table.innerHTML = '';
   const boundColumns = writebackCfg?.columns && typeof writebackCfg.columns === 'object' ? writebackCfg.columns : {};
   const thead = document.createElement('thead');
-  thead.innerHTML = '<tr><th>回写</th><th>字段名</th><th>显示名</th><th>OPC NodeId</th></tr>';
+  thead.innerHTML = `<tr><th>${SdI18n.t('query.config.js.colWriteback')}</th><th>${SdI18n.t('query.config.js.colFieldName')}</th><th>${SdI18n.t('query.config.js.colDisplayName')}</th><th>OPC NodeId</th></tr>`;
   table.appendChild(thead);
   const tbody = document.createElement('tbody');
   for (const col of columns) {
@@ -2222,7 +2276,7 @@ async function loadPluginOpcuaWritebackTable(viewName, bindGroup, writebackCfg) 
   cursorEl.value = writebackCfg?.cursor || '';
 
   if (!bindGroup) {
-    hint.textContent = '请先选择 bind_group；列清单来自该 group 在「Group 与列」中的配置。';
+    hint.textContent = SdI18n.t('query.config.js.selectBindGroupWriteback');
     hint.className = 'muted warn';
     return;
   }
@@ -2230,16 +2284,16 @@ async function loadPluginOpcuaWritebackTable(viewName, bindGroup, writebackCfg) 
   try {
     const columns = groupColumnDefsFromProfile(viewName, bindGroup);
     if (columns.length === 0) {
-      hint.textContent = `view=${viewName}, group=${bindGroup} 尚未配置列。先在「分组与列」里选好列，再点上方保存。`;
+      hint.textContent = SdI18n.t('query.config.js.groupNoColsWriteback', { view: viewName, group: bindGroup });
       hint.className = 'muted warn';
       return;
     }
     renderPluginOpcuaColumnTable(columns, writebackCfg);
     const boundCount = Object.keys(writebackCfg?.columns || {}).length;
-    hint.textContent = `已加载 ${columns.length} 列，当前绑定 ${boundCount} 列回写。`;
+    hint.textContent = SdI18n.t('query.config.js.loadedColsWriteback', { count: columns.length, bound: boundCount });
     hint.className = 'muted ok';
   } catch (e) {
-    hint.textContent = `无法加载 group 列配置：${e.message || e}`;
+    hint.textContent = SdI18n.t('query.config.js.loadGroupColsFailed', { msg: e.message || e });
     hint.className = 'muted warn';
   }
 }
@@ -2253,7 +2307,7 @@ async function refreshPluginOpcuaWritebackTable() {
 }
 
 async function loadPluginWritebackSettingsForGroup(bindGroup) {
-  setConfigStatus(`正在读取 bind_group=${bindGroup || '-'} 的插件页设置…`, 'working');
+  setConfigStatus(SdI18n.t('query.config.js.loadingPluginGroup', { group: bindGroup || '-' }), 'working');
   const opcuaDraft = updatePluginOpcuaWritebackDraft();
   syncPluginTableListAdvancedCache();
   const tableListDraft = pluginTableListWritebackDraft || buildTableListWritebackDefaults();
@@ -2268,7 +2322,7 @@ async function loadPluginWritebackSettingsForGroup(bindGroup) {
   const moduleName = document.getElementById('pluginModule').value || LOCKED_PLUGIN_MODULE;
   const pageIndex = document.getElementById('pluginPageIndex').value || '1';
   setConfigStatus(
-    `读取成功：module=${moduleName}，page=${pageIndex}，bind_group=${bindGroup || '-'}；高级回写设置已完整载入`,
+    SdI18n.t('query.config.js.loadedPluginGroup', { module: moduleName, page: pageIndex, group: bindGroup || '-' }),
     'ok',
   );
 }
@@ -2277,8 +2331,7 @@ function renderPluginOpcuaFeedbackEditor() {
   const writeback = collectPluginOpcuaWriteback();
   const payload = buildOpcuaWritebackPreview(writeback || { cursor: document.getElementById('pluginOpcuaCursor').value.trim(), columns: {} });
   document.getElementById('pluginOpcuaFeedbackJson').value = JSON.stringify(payload, null, 2);
-  document.getElementById('pluginOpcuaFeedbackHint').textContent =
-    '只读预览；保存当前页配置时以上方表单为准。';
+  document.getElementById('pluginOpcuaFeedbackHint').textContent = SdI18n.t('query.config.js.readonlyPreviewHint');
 }
 
 async function loadPluginPageConfig() {
@@ -2310,7 +2363,7 @@ async function loadPluginPageConfig() {
 
   loadedPluginPage = pageIndex;
   document.getElementById('pluginConfigHint').textContent =
-    `当前编辑: module=${moduleName}, page=${pageIndex}`;
+    SdI18n.t('query.config.js.editingPlugin', { module: moduleName, page: pageIndex });
   saveConfigPageState();
 }
 
@@ -2340,7 +2393,7 @@ function applyPluginPageToProfile() {
   if (sqlWriteback && sqlWriteback._invalid) {
     document.getElementById('pluginPageIndex').value = pageIndex;
     activateConfigTab('plugins');
-    throw new Error('启用查询 SQL 写回时需填写 SQL NodeId');
+    throw new Error(SdI18n.t('query.config.js.sqlWritebackRequireNode'));
   }
   if (sqlWriteback) {
     pageCfg.sql_writeback = sqlWriteback;
@@ -2354,14 +2407,14 @@ function applyPluginPageToProfile() {
     if (tableListWriteback._invalid) {
       const reason =
         tableListWriteback._invalidReason === 'advanced_empty'
-          ? '高级模式请至少填写上一页、下一页，或一组批次号/触发 NodeId'
+          ? SdI18n.t('query.config.js.errAdvancedEmpty')
           : tableListWriteback._invalidReason === 'advanced_batch_pair'
-            ? '批次表名回写需同时填写批次号 NodeId 与触发 NodeId；仅使用翻页时两项均留空'
+            ? SdI18n.t('query.config.js.errAdvancedBatchPair')
           : tableListWriteback._invalidReason === 'advanced_batch_column'
-            ? '启用批次触发回写时需绑定批次字段；仅使用翻页时可将批次号与触发 NodeId 均留空'
+            ? SdI18n.t('query.config.js.errAdvancedBatchColumn')
             : tableListWriteback._invalidReason === 'advanced_buffer'
-              ? '启用批次触发回写时需填写 Buffer NodeId；仅使用翻页时可留空'
-              : '基础批次表名回写需填写批次列与 Buffer NodeId';
+              ? SdI18n.t('query.config.js.errAdvancedBuffer')
+              : SdI18n.t('query.config.js.errBasicFields');
       document.getElementById('pluginPageIndex').value = pageIndex;
       activateConfigTab('plugins');
       throw new Error(reason);
@@ -2464,8 +2517,51 @@ function activateConfigTab(name) {
   });
 }
 
+function refreshConfigDynamicI18n() {
+  if (lastConfigStatusTime) {
+    const timeEl = document.getElementById('configStatusTime');
+    if (timeEl) timeEl.textContent = SdI18n.formatDateTime(lastConfigStatusTime);
+  }
+  const centralSelect = document.getElementById('appOpcuaEndpointRef');
+  if (centralSelect) {
+    renderCentralOpcuaSelect(centralSelect.value || '');
+    syncOpcuaCentralInputState();
+  }
+  const passwordInput = document.getElementById('appOpcuaPassword');
+  if (passwordInput) {
+    passwordInput.placeholder = passwordInput.dataset.configured === '1'
+      ? SdI18n.t('query.config.js.pwdConfigured')
+      : SdI18n.t('query.config.js.pwdPlaceholder');
+  }
+  syncOpcuaNodesFromDom();
+  renderOpcuaNodeList();
+  const colHeaderRow = document.querySelector('#columnLabelTable thead tr');
+  if (colHeaderRow && colHeaderRow.children.length >= 3) {
+    colHeaderRow.children[0].textContent = SdI18n.t('query.config.js.colFieldName');
+    colHeaderRow.children[2].textContent = SdI18n.t('query.lang.zh');
+  }
+  const pluginHeaderRow = document.querySelector('#pluginOpcuaColumnTable thead tr');
+  if (pluginHeaderRow && pluginHeaderRow.children.length >= 3) {
+    pluginHeaderRow.children[0].textContent = SdI18n.t('query.config.js.colWriteback');
+    pluginHeaderRow.children[1].textContent = SdI18n.t('query.config.js.colFieldName');
+    pluginHeaderRow.children[2].textContent = SdI18n.t('query.config.js.colDisplayName');
+  }
+  if (queryConditionRows.length) {
+    readConditionRowsFromDom();
+    renderQueryConditionEditor();
+  }
+  updatePluginTableListModeUi();
+  const feedbackHint = document.getElementById('pluginOpcuaFeedbackHint');
+  if (feedbackHint && feedbackHint.textContent) {
+    feedbackHint.textContent = SdI18n.t('query.config.js.readonlyPreviewHint');
+  }
+}
+
 async function initConfigPage() {
   initializeLockedControls();
+  if (window.SdI18n && typeof window.SdI18n.onChange === 'function') {
+    window.SdI18n.onChange(refreshConfigDynamicI18n);
+  }
   document.querySelectorAll('.config-editor .tab-btn').forEach(btn => {
     btn.addEventListener('click', () => activateConfigTab(btn.dataset.tab));
   });
@@ -2481,7 +2577,7 @@ async function initConfigPage() {
   enableButtonClickFeedback();
   await loadPluginConfig().catch(() => {});
   await restoreConfigPageState();
-  setConfigStatus(`已读取 ${currentConfigProfile || '配置文件'}`, 'ok');
+  setConfigStatus(SdI18n.t('query.config.js.initLoaded', { file: currentConfigProfile || SdI18n.t('query.config.profile.label') }), 'ok');
 }
 
 initConfigPage().catch(catchHintError('configProfileHint'));

@@ -6,6 +6,10 @@ let pollTimer = null;
 let currentConfig = {};
 let currentViewMode = 'flat';
 let currentFolderPath = '';
+let lastReportsPayload = { reports: [], root: '', exists: true };
+let lastDrivesPayload = [];
+let lastJobsPayload = [];
+let lastActiveJob = null;
 const notifiedJobStates = new Map();
 const selectedReportPaths = new Set();
 const selectedFolderPaths = new Set();
@@ -83,7 +87,7 @@ async function openFilesystemBrowser(initialPath = '') {
   const list = el('filesystem-modal-list');
   const cancel = el('filesystem-modal-cancel');
   const select = el('filesystem-modal-select');
-  if (!overlay) throw new Error('文件浏览窗口不可用');
+  if (!overlay) throw new Error(SdI18n.t('reportCopy.fs.unavailable'));
   let current = '';
 
   return new Promise((resolve, reject) => {
@@ -110,10 +114,10 @@ async function openFilesystemBrowser(initialPath = '') {
       const data = await fetchJson('/api/filesystem/roots?purpose=source');
       current = '';
       select.disabled = true;
-      pathLabel.textContent = '允许访问的位置';
+      pathLabel.textContent = SdI18n.t('reportCopy.fs.allowedRoots');
       list.innerHTML = '';
       for (const root of data.roots || []) {
-        renderButton(root.name, root.exists ? root.path : '目录不存在', () => {
+        renderButton(root.name, root.exists ? root.path : SdI18n.t('reportCopy.fs.dirMissing'), () => {
           if (root.exists) showDirectory(root.path).catch(fail);
         });
       }
@@ -124,17 +128,17 @@ async function openFilesystemBrowser(initialPath = '') {
       select.disabled = false;
       pathLabel.textContent = current;
       list.innerHTML = '';
-      if (data.parent) renderButton('..', '上一级', () => showDirectory(data.parent).catch(fail));
-      else renderButton('位置列表', '返回', () => showRoots().catch(fail));
+      if (data.parent) renderButton('..', SdI18n.t('reportCopy.fs.parent'), () => showDirectory(data.parent).catch(fail));
+      else renderButton(SdI18n.t('reportCopy.fs.roots'), SdI18n.t('reportCopy.fs.back'), () => showRoots().catch(fail));
       for (const entry of data.entries || []) {
-        renderButton(entry.name, '文件夹', () => showDirectory(entry.path).catch(fail));
+        renderButton(entry.name, SdI18n.t('reportCopy.fs.folder'), () => showDirectory(entry.path).catch(fail));
       }
     };
     (initialPath ? showDirectory(initialPath).catch(() => showRoots()) : showRoots()).catch(fail);
   });
 }
 
-function showConfirmModal({ title, message, confirmText = '确认执行' }) {
+function showConfirmModal({ title, message, confirmText = SdI18n.t('reportCopy.modal.confirmExec') }) {
   if (
     !confirmModalOverlay ||
     !confirmModalTitle ||
@@ -142,7 +146,7 @@ function showConfirmModal({ title, message, confirmText = '确认执行' }) {
     !confirmModalCancel ||
     !confirmModalConfirm
   ) {
-    showStatusBar('无法显示操作确认，操作已取消。', 'error');
+    showStatusBar(SdI18n.t('reportCopy.modal.unavailable'), 'error');
     return Promise.resolve(false);
   }
   return new Promise(resolve => {
@@ -253,10 +257,16 @@ function applyConfigToForm(cfg) {
 }
 
 function renderConfigHint(cfg) {
-  const existsText = cfg.report_source_exists ? '目录可用' : '目录不存在，请检查路径';
+  const existsText = cfg.report_source_exists
+    ? SdI18n.t('reportCopy.config.dirOk')
+    : SdI18n.t('reportCopy.config.dirMissing');
   setHint(
     'configHint',
-    `当前目录: ${cfg.report_source_dir_resolved || '-'} / ${existsText} / 日志: ${cfg.log_dir_resolved || '-'}`,
+    SdI18n.t('reportCopy.config.statusLine', {
+      dir: cfg.report_source_dir_resolved || '-',
+      status: existsText,
+      logDir: cfg.log_dir_resolved || '-',
+    }),
     cfg.report_source_exists ? 'muted ok' : 'muted warn',
   );
 }
@@ -279,17 +289,17 @@ async function saveConfig() {
   });
   currentConfig = cfg;
   renderConfigHint(cfg);
-  setHint('configHint', `设置已保存: ${cfg.report_source_dir_resolved}`, 'muted ok');
+  setHint('configHint', SdI18n.t('reportCopy.config.saved', { dir: cfg.report_source_dir_resolved }), 'muted ok');
 }
 
 async function chooseSourceFolder() {
-  setHint('configHint', '请选择服务允许访问的报表目录...');
+  setHint('configHint', SdI18n.t('reportCopy.config.choosingSource'));
   const selected = await openFilesystemBrowser(el('sourceDir').value);
   if (selected) {
     el('sourceDir').value = selected;
-    setHint('configHint', `已选择报表目录: ${selected}`, 'muted ok');
+    setHint('configHint', SdI18n.t('reportCopy.config.chosenSource', { dir: selected }), 'muted ok');
   } else {
-    setHint('configHint', '已取消选择报表目录');
+    setHint('configHint', SdI18n.t('reportCopy.config.chooseCancelled'));
   }
 }
 
@@ -318,11 +328,6 @@ function pathWithinFolder(path, folder) {
   return path.startsWith(prefix) ? path.slice(prefix.length) : null;
 }
 
-function reportFolder(path) {
-  const idx = path.lastIndexOf('/');
-  return idx >= 0 ? path.slice(0, idx) : '根目录';
-}
-
 function reportName(path) {
   const idx = path.lastIndexOf('/');
   return idx >= 0 ? path.slice(idx + 1) : path;
@@ -331,12 +336,13 @@ function reportName(path) {
 function reportRowHtml(report, options = {}) {
   const label = options.nameOnly ? reportName(report.path) : report.path;
   const checked = selectedReportPaths.has(report.path) ? ' checked' : '';
+  const modified = SdI18n.formatDateTime(report.modified_at);
   return (
     `<tr>` +
-    `<td><input type="checkbox" class="report-check" value="${escapeHtml(report.path)}"${checked} aria-label="选择报表 ${escapeHtml(label)}" /></td>` +
+    `<td><input type="checkbox" class="report-check" value="${escapeHtml(report.path)}"${checked} aria-label="${escapeHtml(SdI18n.t('reportCopy.files.selectReportAria', { name: label }))}" /></td>` +
     `<td><span class="report-path-text" title="${escapeHtml(report.path)}">${escapeHtml(label)}</span></td>` +
     `<td>${formatBytes(report.size)}</td>` +
-    `<td>${escapeHtml(report.modified_at)}</td>` +
+    `<td>${escapeHtml(modified)}</td>` +
     `</tr>`
   );
 }
@@ -368,13 +374,14 @@ function renderFolderReports(tbody, reports) {
   tbody.insertAdjacentHTML(
     'beforeend',
     `<tr class="folder-toolbar-row"><td colspan="4">` +
-      `<button type="button" class="folder-nav-btn" data-folder-nav="root">全部文件</button>` +
-      `<span class="folder-current">当前位置：${escapeHtml(folder || '根目录')}</span>` +
-      `<button type="button" class="folder-nav-btn" data-folder-nav="up" ${folder ? '' : 'disabled'}>返回上一级</button>` +
+      `<button type="button" class="folder-nav-btn" data-folder-nav="root">${escapeHtml(SdI18n.t('reportCopy.folder.allFiles'))}</button>` +
+      `<span class="folder-current">${escapeHtml(SdI18n.t('reportCopy.folder.currentLocation', { path: folder || SdI18n.t('reportCopy.folder.root') }))}</span>` +
+      `<button type="button" class="folder-nav-btn" data-folder-nav="up" ${folder ? '' : 'disabled'}>${escapeHtml(SdI18n.t('reportCopy.folder.up'))}</button>` +
     `</td></tr>`,
   );
 
   const sortedFolders = Array.from(childFolders.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  const folderBadge = escapeHtml(SdI18n.t('reportCopy.badge.folder'));
   for (const [childPath, count] of sortedFolders) {
     const name = reportName(childPath);
     const checked = selectedFolderPaths.has(childPath) ? ' checked' : '';
@@ -382,9 +389,9 @@ function renderFolderReports(tbody, reports) {
       'beforeend',
       `<tr class="folder-row">` +
         `<td><input type="checkbox" class="folder-check" value="${escapeHtml(childPath)}"${checked} ` +
-          `aria-label="选择文件夹 ${escapeHtml(name)}" title="复制该文件夹内全部允许类型报表（含子文件夹）" /></td>` +
-        `<td><button type="button" class="folder-link" data-folder-path="${escapeHtml(childPath)}">${escapeHtml(name)}</button></td>` +
-        `<td>${count} 个文件</td>` +
+          `aria-label="${escapeHtml(SdI18n.t('reportCopy.folder.selectAria', { name }))}" title="${escapeHtml(SdI18n.t('reportCopy.folder.selectTitle'))}" /></td>` +
+        `<td><button type="button" class="folder-link" data-folder-path="${escapeHtml(childPath)}"><span class="folder-badge">${folderBadge}</span>${escapeHtml(name)}</button></td>` +
+        `<td>${escapeHtml(SdI18n.t('reportCopy.files.count', { count }))}</td>` +
         `<td></td>` +
       `</tr>`,
     );
@@ -395,11 +402,16 @@ function renderFolderReports(tbody, reports) {
 }
 
 function renderReports(reports, root, exists) {
-  el('reportCount').textContent = `${reports.length} 个文件`;
+  lastReportsPayload = { reports, root, exists };
+  el('reportCount').textContent = SdI18n.t('reportCopy.files.count', { count: reports.length });
   const table = el('reportsTable');
   table.innerHTML = '';
   const thead = document.createElement('thead');
-  thead.innerHTML = '<tr><th style="width:42px">选</th><th>报表</th><th style="width:90px">大小</th><th style="width:150px">修改时间</th></tr>';
+  thead.innerHTML =
+    `<tr><th style="width:42px">${escapeHtml(SdI18n.t('reportCopy.table.select'))}</th>` +
+    `<th>${escapeHtml(SdI18n.t('reportCopy.table.report'))}</th>` +
+    `<th style="width:90px">${escapeHtml(SdI18n.t('reportCopy.table.size'))}</th>` +
+    `<th style="width:165px">${escapeHtml(SdI18n.t('reportCopy.table.modified'))}</th></tr>`;
   table.appendChild(thead);
   const tbody = document.createElement('tbody');
   if (currentViewMode === 'folder') {
@@ -413,7 +425,9 @@ function renderReports(reports, root, exists) {
   updateSelectionSummary();
   setHint(
     'reportsHint',
-    exists ? `报表根目录: ${root}` : `报表根目录不存在: ${root}`,
+    exists
+      ? SdI18n.t('reportCopy.files.rootPath', { root })
+      : SdI18n.t('reportCopy.files.rootMissing', { root }),
     exists ? 'muted' : 'muted warn',
   );
 }
@@ -421,7 +435,10 @@ function renderReports(reports, root, exists) {
 function updateSelectionSummary() {
   const target = el('selectionSummary');
   if (!target) return;
-  target.textContent = `已选 ${selectedReportPaths.size} 个文件、${selectedFolderPaths.size} 个文件夹`;
+  target.textContent = SdI18n.t('reportCopy.files.selectionSummary', {
+    files: selectedReportPaths.size,
+    folders: selectedFolderPaths.size,
+  });
   target.className = selectedReportPaths.size || selectedFolderPaths.size ? 'muted ok selection-summary' : 'muted selection-summary';
 }
 
@@ -488,8 +505,9 @@ function selectAllReports(checked) {
 }
 
 function renderDrives(drives) {
+  lastDrivesPayload = drives;
   const allowed = drives.filter(item => item.is_allowed);
-  el('driveCount').textContent = `${allowed.length} 个目标`;
+  el('driveCount').textContent = SdI18n.t('reportCopy.copy.driveCount', { count: allowed.length });
   const cards = el('driveCards');
   cards.innerHTML = '';
   const select = el('driveSelect');
@@ -501,15 +519,18 @@ function renderDrives(drives) {
     card.className = `drive-card ${drive.is_allowed ? '' : 'is-disabled'}`;
     card.dataset.root = drive.root;
     card.disabled = !drive.is_allowed;
+    const driveType = drive.is_removable ? SdI18n.t('reportCopy.drive.removable') : SdI18n.t('reportCopy.drive.fixed');
+    const freeText = SdI18n.t('reportCopy.drive.freeSpace', { size: formatBytes(drive.free_bytes) });
+    const allowText = drive.is_allowed ? SdI18n.t('reportCopy.drive.allowed') : SdI18n.t('reportCopy.drive.denied');
     card.innerHTML =
       `<div class="drive-title">${escapeHtml(drive.root)} ${escapeHtml(drive.label || '')}</div>` +
-      `<div class="drive-meta">${drive.is_removable ? '可移动磁盘' : '固定磁盘'} / 可用 ${formatBytes(drive.free_bytes)}</div>` +
-      `<div class="drive-meta">${drive.is_allowed ? '允许复制' : '未允许'}</div>`;
+      `<div class="drive-meta">${escapeHtml(driveType)} / ${escapeHtml(freeText)}</div>` +
+      `<div class="drive-meta">${escapeHtml(allowText)}</div>`;
     cards.appendChild(card);
     if (drive.is_allowed) {
       const op = document.createElement('option');
       op.value = drive.root;
-      op.textContent = `${drive.root} ${drive.label || ''} / 可用 ${formatBytes(drive.free_bytes)}`;
+      op.textContent = `${drive.root} ${drive.label || ''} / ${freeText}`;
       select.appendChild(op);
     }
   }
@@ -524,7 +545,7 @@ function renderDrives(drives) {
       updateDriveCardSelection();
     });
   }
-  if (!drives.length) setHint('copyHint', '未检测到磁盘。请插入 U 盘后刷新。', 'muted warn');
+  if (!drives.length) setHint('copyHint', SdI18n.t('reportCopy.drive.noneDetected'), 'muted warn');
 }
 
 function updateDriveCardSelection() {
@@ -543,15 +564,19 @@ async function startCopy() {
   const files = selectedReports();
   const folders = selectedFolders();
   const drive = el('driveSelect').value;
-  if (!files.length && !folders.length) throw new Error('请先选择报表文件或文件夹');
-  if (!drive) throw new Error('请先选择U盘目标');
+  if (!files.length && !folders.length) throw new Error(SdI18n.t('reportCopy.copy.errNoSelection'));
+  if (!drive) throw new Error(SdI18n.t('reportCopy.copy.errNoDrive'));
   const overwrite = el('overwriteCopy').checked;
   const destination = currentConfig.destination_folder || 'SMA_Report';
   const ok = await showConfirmModal({
-    title: '复制报表确认',
-    message: `将 ${files.length} 个文件、${folders.length} 个文件夹（含子文件夹）复制到 ${drive}\\${destination}。` +
-      `${overwrite ? '同名文件将被覆盖。' : '同名文件将跳过。'}重叠选择会自动去重。是否继续？`,
-    confirmText: '开始复制',
+    title: SdI18n.t('reportCopy.copy.confirmTitle'),
+    message: SdI18n.t('reportCopy.copy.confirmMsg', {
+      files: files.length,
+      folders: folders.length,
+      target: `${drive}\\${destination}`,
+      policy: overwrite ? SdI18n.t('reportCopy.copy.policyOverwrite') : SdI18n.t('reportCopy.copy.policySkip'),
+    }),
+    confirmText: SdI18n.t('reportCopy.copy.confirmBtn'),
   });
   if (!ok) return;
   const data = await fetchJson('/api/copy', {
@@ -566,7 +591,7 @@ async function startCopy() {
     }),
   });
   watchJob(data.job.id);
-  setHint('copyHint', `复制任务已开始: ${files.length} 个文件、${folders.length} 个文件夹 -> ${drive}`, 'muted ok');
+  setHint('copyHint', SdI18n.t('reportCopy.copy.started', { files: files.length, folders: folders.length, drive }), 'muted ok');
 }
 
 function statusClass(status) {
@@ -587,14 +612,14 @@ function notifyJobOutcome(job) {
   if (status === 'done') {
     const failedCount = Array.isArray(job.result?.failed) ? job.result.failed.length : 0;
     if (failedCount > 0) {
-      showStatusBar(`任务完成但有失败：${title}，失败 ${failedCount} 项。`, 'warn');
+      showStatusBar(SdI18n.t('reportCopy.jobs.doneWithFailures', { title, count: failedCount }), 'warn');
     } else {
-      showStatusBar(`任务成功：${title}`, 'ok');
+      showStatusBar(SdI18n.t('reportCopy.jobs.doneOk', { title }), 'ok');
     }
   } else if (status === 'cancelled' || status === 'canceled') {
-    showStatusBar(`任务已取消：${title}`, 'warn');
+    showStatusBar(SdI18n.t('reportCopy.jobs.cancelled', { title }), 'warn');
   } else if (status === 'failed') {
-    showStatusBar(`任务失败：${title}：${job.error || '未知错误'}`, 'error');
+    showStatusBar(SdI18n.t('reportCopy.jobs.failed', { title, error: job.error || SdI18n.t('reportCopy.jobs.unknownError') }), 'error');
   }
 }
 
@@ -603,7 +628,7 @@ function formatDuration(seconds) {
   const n = Math.max(0, Math.round(Number(seconds) || 0));
   const m = Math.floor(n / 60);
   const s = n % 60;
-  return m > 0 ? `${m}分${s}秒` : `${s}秒`;
+  return m > 0 ? SdI18n.t('reportCopy.time.minSec', { m, s }) : SdI18n.t('reportCopy.time.sec', { s });
 }
 
 function renderProgress(job) {
@@ -616,16 +641,27 @@ function renderProgress(job) {
 }
 
 function renderJobs(jobs) {
+  lastJobsPayload = jobs;
   const table = el('jobsTable');
   table.innerHTML = '';
   const thead = document.createElement('thead');
-  thead.innerHTML = '<tr><th>状态</th><th>进度</th><th>任务</th><th>耗时</th><th>结果</th></tr>';
+  thead.innerHTML =
+    `<tr><th>${escapeHtml(SdI18n.t('reportCopy.jobs.colStatus'))}</th>` +
+    `<th>${escapeHtml(SdI18n.t('reportCopy.jobs.colProgress'))}</th>` +
+    `<th>${escapeHtml(SdI18n.t('reportCopy.jobs.colJob'))}</th>` +
+    `<th>${escapeHtml(SdI18n.t('reportCopy.jobs.colElapsed'))}</th>` +
+    `<th>${escapeHtml(SdI18n.t('reportCopy.jobs.colResult'))}</th></tr>`;
   table.appendChild(thead);
   const tbody = document.createElement('tbody');
   for (const job of jobs) {
     const status = job.status || 'running';
     const result = job.result && job.result.destination
-      ? `${job.result.destination} / 成功 ${job.result.copied.length} / 跳过 ${job.result.skipped.length} / 失败 ${job.result.failed.length}`
+      ? SdI18n.t('reportCopy.jobs.resultSummary', {
+          dest: job.result.destination,
+          copied: job.result.copied.length,
+          skipped: job.result.skipped.length,
+          failed: job.result.failed.length,
+        })
       : (job.error || job.phase || '');
     const tr = document.createElement('tr');
     tr.innerHTML =
@@ -643,10 +679,11 @@ function renderJobs(jobs) {
 }
 
 function renderJobLog(job) {
+  lastActiveJob = job;
   const lines = job && Array.isArray(job.logs) ? job.logs : [];
   el('jobLog').value = lines.join('\n');
   el('jobSummary').textContent = job
-    ? `当前任务: ${job.title || job.id} / ${job.status} / ${job.progress || 0}%`
+    ? SdI18n.t('reportCopy.jobs.activeSummary', { title: job.title || job.id, status: job.status, progress: job.progress || 0 })
     : '';
 }
 
@@ -745,5 +782,18 @@ async function init() {
     await initMainPage();
   }
 }
+
+SdI18n.onChange(() => {
+  if (PAGE === 'config') {
+    if (currentConfig && currentConfig.report_source_dir_resolved) {
+      renderConfigHint(currentConfig);
+    }
+  } else {
+    renderReports(lastReportsPayload.reports, lastReportsPayload.root, lastReportsPayload.exists);
+    renderDrives(lastDrivesPayload);
+    renderJobs(lastJobsPayload);
+    if (lastActiveJob) renderJobLog(lastActiveJob);
+  }
+});
 
 init().catch(err => showStatusBar(err.message, 'error'));

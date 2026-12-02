@@ -25,12 +25,13 @@ if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
 from sd_sma_common import FilesystemBrowser, FilesystemBrowserError
+from sd_sma_common.language_manager import install_language_routes
 from sd_sma_common.session_bridge import install_session_middleware
 from sd_sma_common.runtime_paths import resolve_data_root, runtime_path
 
 DATA_ROOT = resolve_data_root()
 
-AUTH_EXEMPT_PATHS = {"/api/health"}
+AUTH_EXEMPT_PATHS = {"/api/health", "/api/i18n/state"}
 
 
 def _resolve_config_dir() -> Path:
@@ -567,6 +568,8 @@ def copy_reports_job(job_id: str, req: CopyRequest) -> dict[str, Any]:
 
 app = FastAPI(title="SD SMA Report Copy", version="0.1.0")
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "app" / "static")), name="static")
+app.mount("/common", StaticFiles(directory=str(COMMON_ROOT / "sd_sma_common" / "web")), name="common")
+install_language_routes(app)
 install_session_middleware(app, exempt=AUTH_EXEMPT_PATHS)
 
 

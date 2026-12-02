@@ -30,11 +30,12 @@ if COMMON_ROOT.is_dir() and str(COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(COMMON_ROOT))
 
 from sd_sma_common.opcua_manager import default_config_store as default_opcua_config_store
+from sd_sma_common.language_manager import install_language_routes
 from sd_sma_common.session_bridge import install_session_middleware
 from sd_sma_common.runtime_paths import resolve_data_root, runtime_path
 from sd_sma_common.database_control import require_database_controller, database_connection_status, injected_database, collector_pending_outboxes
 
-AUTH_EXEMPT_PATHS = {"/api/health"}
+AUTH_EXEMPT_PATHS = {"/api/health", "/api/i18n/state"}
 
 
 def _resolve_config_dir(env_name: str, default: Path, *, base: Path) -> Path:
@@ -102,6 +103,7 @@ app = FastAPI(title="SD SMA Collector Config Web", version="1.5.1", lifespan=_li
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 app.mount("/common", StaticFiles(directory=str(COMMON_ROOT / "sd_sma_common" / "web")), name="common")
 install_session_middleware(app, exempt=AUTH_EXEMPT_PATHS)
+install_language_routes(app)
 
 
 @app.middleware('http')

@@ -3,25 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-  <title>SD SMA 管理中心</title>
+  <title data-i18n="launcher.page.title">SD SMA 管理中心</title>
   <link rel="stylesheet" href="/common/base.css?v=20261105_02">
-  <link rel="stylesheet" href="/static/styles.css?v=20261201_02">
+  <link rel="stylesheet" href="/static/styles.css?v=20261202_01">
 </head>
 <body class="sd-launcher">
-  <div id="securityWarning" class="security-warning hidden">管理员 PIN 未启用：当前网络中的访问者可以执行全部管理操作。</div>
+  <div id="securityWarning" class="security-warning hidden" data-i18n="launcher.security.warning">管理员 PIN 未启用：当前网络中的访问者可以执行全部管理操作。</div>
   <div id="databaseConfigError" class="security-warning hidden" role="alert"></div>
   <div id="databaseConfigurationRequired" class="security-warning hidden" role="alert"><span data-i18n="launcher.database.configurationRequired"></span> <button id="configureDatabase" type="button" data-i18n="launcher.database.configure"></button></div>
   <header>
-    <div><h1>SD SMA 管理中心</h1><p id="clock">本机服务管理</p></div>
-    <button id="lockButton" class="secondary">管理操作</button>
+    <div><h1 data-i18n="launcher.page.title">SD SMA 管理中心</h1><p id="clock" data-i18n="launcher.header.subtitle">本机服务管理</p></div>
+    <button id="lockButton" class="secondary" data-i18n="launcher.auth.manage">管理操作</button>
   </header>
 
-  <nav aria-label="功能导航">
-    <button class="nav active" data-page="services">服务状态</button>
-    <button class="nav" data-page="import">导入配置</button>
+  <nav data-i18n-aria="launcher.nav.aria" aria-label="功能导航">
+    <button class="nav active" data-page="services" data-i18n="launcher.nav.services">服务状态</button>
+    <button class="nav" data-page="import" data-i18n="launcher.nav.import">导入配置</button>
     <button class="nav" data-page="credentials" data-i18n="launcher.database.title">数据库管理</button>
-    <button class="nav" data-page="opcua" data-i18n="launcher.opcua.nav"></button>
-    <button class="nav" data-page="settings">系统设置</button>
+    <button class="nav" data-page="opcua" data-i18n="launcher.opcua.nav">OPC UA 配置</button>
+    <button class="nav" data-page="language" data-i18n="launcher.language.nav">语言设置</button>
+    <button class="nav" data-page="settings" data-i18n="launcher.nav.settings">系统设置</button>
   </nav>
 
   <main>
@@ -31,32 +32,32 @@
 
     <section id="importPage" class="page">
       <div class="panel">
-        <h2>从 U 盘或导入箱导入配置</h2>
+        <h2 data-i18n="launcher.import.title">从 U 盘或导入箱导入配置</h2>
         <details class="import-settings">
-          <summary>本地目录白名单</summary>
-          <label>每行一个本机目录
-            <textarea id="allowedImportRoots" rows="3" placeholder="例如 D:\SD_SMA_Config"></textarea>
+          <summary data-i18n="launcher.import.whitelistTitle">本地目录白名单</summary>
+          <label><span data-i18n="launcher.import.whitelistLabel">每行一个本机目录</span>
+            <textarea id="allowedImportRoots" rows="3" data-i18n-placeholder="launcher.import.whitelistPlaceholder" placeholder="例如 D:\SD_SMA_Config"></textarea>
           </label>
-          <button id="saveImportRoots" class="secondary">保存本地目录</button>
+          <button id="saveImportRoots" class="secondary" data-i18n="launcher.import.saveRoots">保存本地目录</button>
         </details>
-        <label>目标服务
+        <label><span data-i18n="launcher.import.targetService">目标服务</span>
           <select id="importService">
-            <option value="all">四个插件配置文件夹（整包导入）</option>
+            <option value="all" data-i18n="launcher.import.allServices">四个插件配置文件夹（整包导入）</option>
             <option value="collector_web">SD SMA Collector</option>
             <option value="query_web">SD SMA Query Web</option>
             <option value="db_admin">SD SMA DB Admin</option>
             <option value="report_copy">SD SMA Report Copy</option>
           </select>
         </label>
-        <div class="panel-title"><span class="hint">U 盘插入后会自动检测</span><button id="refreshImportRoots" class="secondary">立即刷新</button></div>
+        <div class="panel-title"><span class="hint" data-i18n="launcher.import.usbHint">U 盘插入后会自动检测</span><button id="refreshImportRoots" class="secondary" data-i18n="launcher.import.refresh">立即刷新</button></div>
         <div id="rootGrid" class="root-grid"></div>
         <div class="browser-bar">
-          <button id="browserUp" class="secondary" disabled>返回上级</button>
-          <span id="browserPath">请选择位置</span>
+          <button id="browserUp" class="secondary" disabled data-i18n="launcher.import.parent">返回上级</button>
+          <span id="browserPath" data-i18n="launcher.import.chooseLocation">请选择位置</span>
         </div>
         <div id="entryGrid" class="entry-grid"></div>
-        <div class="selection"><strong>已选择：</strong><span id="selectedPath">无</span></div>
-        <button id="inspectImport" class="primary" disabled>检查配置</button>
+        <div class="selection"><strong data-i18n="launcher.import.selectedLabel">已选择：</strong><span id="selectedPath" data-i18n="launcher.import.none">无</span></div>
+        <button id="inspectImport" class="primary" disabled data-i18n="launcher.import.inspect">检查配置</button>
         <div id="importPreview" class="preview hidden"></div>
       </div>
     </section>
@@ -115,21 +116,105 @@
       </div>
     </section>
 
+    <section id="languagePage" class="page">
+      <div class="panel">
+        <div class="panel-title">
+          <h2 data-i18n="launcher.language.title">语言与全局日期时间设置</h2>
+          <button id="refreshLanguageState" type="button" class="secondary" data-i18n="launcher.language.refresh">刷新状态</button>
+        </div>
+        <p class="hint" data-i18n="launcher.language.subtitle">切换语言后，管理中心及四个业务 Web 模块将实时热切换界面语言与展示日期格式，无需重启服务。</p>
+
+        <div id="languageStatusBar" class="lang-status-bar" role="status" aria-live="polite"></div>
+
+        <form id="languageForm">
+          <h3 data-i18n="launcher.language.modeTitle">控制模式</h3>
+          <div class="lang-mode-group">
+            <label class="choice">
+              <input type="radio" name="languageMode" value="manual">
+              <span>
+                <strong data-i18n="launcher.language.modeManual">手动选择模式</strong>
+                <small data-i18n="launcher.language.modeManualHint">在管理中心手动选择全局语言，立即同步到所有模块</small>
+              </span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="languageMode" value="opcua">
+              <span>
+                <strong data-i18n="launcher.language.modeOpcua">OPC UA 节点控制模式</strong>
+                <small data-i18n="launcher.language.modeOpcuaHint">由 PLC OPC UA 变量实时驱动全局语言与日期格式</small>
+              </span>
+            </label>
+          </div>
+
+          <div id="languageManualSection" class="lang-section">
+            <label>
+              <span data-i18n="launcher.language.manualSelect">全局界面语言</span>
+              <select id="languageManualSelect"></select>
+            </label>
+          </div>
+
+          <div id="languageOpcuaSection" class="lang-section hidden">
+            <p class="hint" data-i18n="launcher.language.opcuaHint">支持整数 0–9、布尔（false=中文, true=English）与语言代码字符串；读取失败或无法识别时自动回落为 0（简体中文）并记录日志。</p>
+            <div class="two-cols">
+              <label>
+                <span data-i18n="launcher.language.opcuaEndpoint">OPC UA 连接</span>
+                <select id="languageOpcuaEndpoint"></select>
+              </label>
+              <label>
+                <span data-i18n="launcher.language.pollInterval">轮询周期（秒）</span>
+                <input id="languagePollInterval" type="number" min="0.5" max="60" step="0.5" value="2">
+              </label>
+            </div>
+            <label>
+              <span data-i18n="launcher.language.nodeIdLabel">语言控制变量 (NodeId)</span>
+              <div class="lang-node-row">
+                <input id="languageNodeId" autocomplete="off" data-i18n-placeholder="launcher.language.nodeIdPlaceholder" placeholder="例如 ns=6;s=::AsGlobalPV:gDataSQLOperate.Language">
+                <button id="btnBrowseLanguageNode" type="button" class="secondary" data-i18n="launcher.language.browseBtn">从地址空间选择…</button>
+                <button id="btnProbeLanguageNode" type="button" class="secondary" data-i18n="launcher.language.probeBtn">测试读取</button>
+                <button id="btnClearLanguageNode" type="button" class="secondary" data-i18n="launcher.language.clearBtn">清除</button>
+              </div>
+            </label>
+            <p id="languageBoundHint" class="lang-bound-hint"></p>
+            <div id="languageProbeResult" class="lang-probe-result hidden" role="status"></div>
+          </div>
+
+          <div class="row">
+            <button id="saveLanguageConfig" type="submit" class="primary" data-i18n="launcher.language.save">保存并应用</button>
+          </div>
+        </form>
+
+        <h3 data-i18n="launcher.language.presetTitle">0–9 语言映射与全局日期时间格式预设</h3>
+        <div class="lang-table-wrap">
+          <table class="lang-preset-table">
+            <thead>
+              <tr>
+                <th data-i18n="launcher.language.colCode">变量整数值</th>
+                <th data-i18n="launcher.language.colLang">语言代码</th>
+                <th data-i18n="launcher.language.colName">语言名称</th>
+                <th data-i18n="launcher.language.colDateFormat">全局日期时间格式</th>
+                <th data-i18n="launcher.language.colStatus">状态</th>
+              </tr>
+            </thead>
+            <tbody id="languagePresetTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="settingsPage" class="page">
       <div class="settings-grid">
         <div class="panel">
-          <h2>网络访问</h2>
-          <p class="hint">统一控制管理中心和四个业务服务的 8090–8094 端口。</p>
-          <label class="choice"><input type="radio" name="networkMode" value="global"> <span><strong>全局访问</strong><small>监听所有网卡，允许其他设备访问</small></span></label>
-          <label class="choice"><input type="radio" name="networkMode" value="local"> <span><strong>仅本地访问</strong><small>只允许本机通过 127.0.0.1 访问</small></span></label>
+          <h2 data-i18n="launcher.network.title">网络访问</h2>
+          <p class="hint" data-i18n="launcher.network.hint">统一控制管理中心和四个业务服务的 8090–8094 端口。</p>
+          <label class="choice"><input type="radio" name="networkMode" value="global"> <span><strong data-i18n="launcher.network.global">全局访问</strong><small data-i18n="launcher.network.globalHint">监听所有网卡，允许其他设备访问</small></span></label>
+          <label class="choice"><input type="radio" name="networkMode" value="local"> <span><strong data-i18n="launcher.network.local">仅本地访问</strong><small data-i18n="launcher.network.localHint">只允许本机通过 127.0.0.1 访问</small></span></label>
           <p id="networkMessage" class="hint"></p>
-          <button id="saveNetworkMode" class="primary">应用网络设置</button>
+          <button id="saveNetworkMode" class="primary" data-i18n="launcher.network.apply">应用网络设置</button>
         </div>
         <div class="panel">
-          <h2>管理员 PIN</h2>
+          <h2 data-i18n="launcher.pin.title">管理员 PIN</h2>
           <p id="pinStatusText" class="hint"></p>
-          <button id="configurePin" class="primary">设置管理员 PIN</button>
-          <button id="disablePin" class="danger hidden">关闭 PIN 保护</button>
+          <button id="configurePin" class="primary" data-i18n="launcher.pin.configure">设置管理员 PIN</button>
+          <button id="disablePin" class="danger hidden" data-i18n="launcher.pin.disable">关闭 PIN 保护</button>
         </div>
       </div>
     </section>
@@ -137,12 +222,12 @@
 
   <dialog id="pinDialog">
     <form method="dialog" id="pinForm">
-      <h2 id="pinTitle">管理员解锁</h2>
-      <p id="pinHelp">输入 6–12 位数字 PIN</p>
+      <h2 id="pinTitle" data-i18n="launcher.pin.unlockTitle">管理员解锁</h2>
+      <p id="pinHelp" data-i18n="launcher.pin.help">输入 6–12 位数字 PIN</p>
       <input id="pinInput" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="off">
       <div id="pinPad" class="pin-pad"></div>
       <p id="pinError" class="error"></p>
-      <div class="dialog-actions"><button id="pinCancel" type="button" class="secondary">取消</button><button id="pinSkip" type="button" class="warning hidden">暂不启用 PIN</button><button id="pinSubmit" type="submit" class="primary">确认</button></div>
+      <div class="dialog-actions"><button id="pinCancel" type="button" class="secondary" data-i18n="launcher.common.cancel">取消</button><button id="pinSkip" type="button" class="warning hidden" data-i18n="launcher.pin.skip">暂不启用 PIN</button><button id="pinSubmit" type="submit" class="primary" data-i18n="launcher.common.confirm">确认</button></div>
     </form>
   </dialog>
 
@@ -170,14 +255,33 @@
     </form>
   </dialog>
 
+  <dialog id="opcuaBrowseDialog">
+    <form method="dialog" id="opcuaBrowseForm">
+      <h2 data-i18n="launcher.language.browseDialogTitle">从 OPC UA 地址空间选择变量</h2>
+      <div class="opcua-browse-toolbar">
+        <input id="opcuaBrowseStartNode" autocomplete="off" data-i18n-placeholder="launcher.language.browseStartPlaceholder" placeholder="起始 NodeId（留空从根节点 i=84 浏览）">
+        <button id="btnOpcuaBrowseLoad" type="button" class="secondary" data-i18n="launcher.language.browseLoad">加载节点</button>
+        <button id="btnOpcuaBrowseRoot" type="button" class="secondary" data-i18n="launcher.language.browseRoot">根节点</button>
+      </div>
+      <div id="opcuaBrowseTree" class="opcua-tree"></div>
+      <p id="opcuaBrowseSelected" class="opcua-browse-selected"></p>
+      <p id="opcuaBrowseError" class="error"></p>
+      <div class="dialog-actions">
+        <button id="opcuaBrowseCancel" type="button" class="secondary" data-i18n="launcher.common.cancel">取消</button>
+        <button id="opcuaBrowseConfirm" type="button" class="primary" disabled data-i18n="launcher.language.browseSelect">选用此变量</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="confirmDialog">
-    <form method="dialog"><h2 id="confirmTitle">确认操作</h2><p id="confirmText"></p><div class="dialog-actions"><button value="cancel" class="secondary">取消</button><button value="ok" class="danger">确认</button></div></form>
+    <form method="dialog"><h2 id="confirmTitle" data-i18n="launcher.common.confirmAction">确认操作</h2><p id="confirmText"></p><div class="dialog-actions"><button value="cancel" class="secondary" data-i18n="launcher.common.cancel">取消</button><button value="ok" class="danger" data-i18n="launcher.common.confirm">确认</button></div></form>
   </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/common/zh.js?v=20261201_02"></script>
-  <script src="/common/i18n.js?v=20261026_01"></script>
-  <script src="/static/app.js?v=20261201_02"></script>
-  <script src="/static/database.js?v=20261109_01"></script>
+  <script src="/common/zh.js?v=20261202_01"></script>
+  <script src="/common/i18n.js?v=20261202_01"></script>
+  <script src="/static/app.js?v=20261202_01"></script>
+  <script src="/static/database.js?v=20261202_01"></script>
+  <script src="/static/language.js?v=20261202_01"></script>
 </body>
 </html>

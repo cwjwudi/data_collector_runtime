@@ -16,6 +16,13 @@ from fastapi.staticfiles import StaticFiles
 
 from launcher_imports import ConfigImportManager, FilesystemBrowserError
 from launcher_security import LauncherSecurityStore
+from sd_sma_common.language_manager import (
+    LanguageConfigStore,
+    LanguageOpcUaWatcher,
+    LanguageStateStore,
+    install_language_routes,
+    list_language_presets,
+)
 from sd_sma_common.opcua_manager import (
     OpcUaConfigStore,
     OpcUaConnectionManager,
@@ -39,6 +46,9 @@ def create_management_app(
     database: Any | None = None,
     opcua_store: OpcUaConfigStore | None = None,
     opcua_manager: OpcUaConnectionManager | None = None,
+    language_config: LanguageConfigStore | None = None,
+    language_state: LanguageStateStore | None = None,
+    language_watcher: LanguageOpcUaWatcher | None = None,
 ) -> FastAPI:
     app = FastAPI(title="SD SMA Launcher", version="1.0")
     common_web = static_dir.resolve().parent.parent / "_Prj" / "SD_SMA_COMMON" / "sd_sma_common" / "web"
@@ -50,6 +60,15 @@ def create_management_app(
 
     def _opcua_manager() -> OpcUaConnectionManager:
         return opcua_manager if opcua_manager is not None else default_connection_manager
+
+    lang_cfg_store = language_config if language_config is not None else LanguageConfigStore()
+    lang_state_store = language_state if language_state is not None else LanguageStateStore()
+    lang_watcher = (
+        language_watcher
+        if language_watcher is not None
+        else LanguageOpcUaWatcher(lang_cfg_store, lang_state_store, _opcua_store(), _opcua_manager())
+    )
+    install_language_routes(app, state_store=lang_state_store, config_store=lang_cfg_store)
 
     def _restart_opcua_services() -> list[str]:
         affected = list(MANAGED_OPCUA_SERVICES)
@@ -372,6 +391,73 @@ def create_management_app(
         )
         if not result.get("ok"):
             raise HTTPException(400, str(result.get("message") or "OPC UA 连接失败"))
+        return result
+
+    @app.post("/api/launcher/opcua/browse")
+    async def browse_opcua_address_space(request: Request) -> dict[str, Any]:
+        require_admin(request)
+        body = await request.json()
+        endpoint_ref = str(body.get("endpoint_ref") or "").strip()
+        node_id = str(body.get("node_id") or "").strip()
+        endpoint = _opcua_store().get_endpoint(endpoint_ref or None)
+        if endpoint is None or not endpoint.endpoint_url:
+            raise HTTPException(404, f"未找到可用的 OPC UA 连接: {endpoint_ref or '(默认)'}")
+        try:
+            children = await _opcua_manager().browse_children(
+                endpoint.endpoint_url,
+                node_id=node_id,
+                username=endpoint.username,
+                password=endpoint.password,
+                timeout_s=endpoint.timeout_s,
+                check_grandchildren=True,
+            )
+        except Exception as exc:
+            raise HTTPException(400, f"浏览 OPC UA 地址空间失败: {exc}") from exc
+        return {
+            "ok": True,
+            "endpoint": endpoint.name,
+            "endpoint_url": endpoint.endpoint_url,
+            "node_id": node_id,
+            "children": children,
+        }
+
+    @app.get("/api/launcher/language")
+    def get_launcher_language(request: Request) -> dict[str, Any]:
+        require_admin(request)
+        opcua_public = _opcua_store().list_public_endpoints()
+        return {
+            "config": lang_cfg_store.load(),
+            "state": lang_state_store.read(lang_cfg_store),
+            "presets": list_language_presets(),
+            "endpoints": opcua_public["endpoints"],
+            "default_endpoint": opcua_public["default_endpoint"],
+        }
+
+    @app.put("/api/launcher/language")
+    async def update_launcher_language(request: Request) -> dict[str, Any]:
+        require_admin(request)
+        body = await request.json()
+        try:
+            saved = lang_cfg_store.save(body)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        current_state = await lang_watcher.sync_once_async(saved)
+        lang_watcher.trigger_refresh()
+        return {
+            "ok": True,
+            "config": saved,
+            "state": current_state,
+        }
+
+    @app.post("/api/launcher/language/probe")
+    async def probe_launcher_language(request: Request) -> dict[str, Any]:
+        require_admin(request)
+        body = await request.json()
+        endpoint_ref = str(body.get("endpoint_ref") or "").strip()
+        node_id = str(body.get("node_id") or "").strip()
+        result = await lang_watcher.probe_node_async(endpoint_ref, node_id)
+        if not result.get("ok"):
+            raise HTTPException(400, str(result.get("message") or "读取语言节点失败"))
         return result
 
     @app.get("/api/launcher/filesystem/roots")

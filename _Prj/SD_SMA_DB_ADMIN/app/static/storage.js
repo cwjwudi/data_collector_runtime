@@ -39,4 +39,5 @@ async function refreshManagedStorage() {
 }
 
 document.getElementById('refreshManagedStorage').addEventListener('click', refreshManagedStorage);
+SdI18n.onChange(() => refreshManagedStorage());
 refreshManagedStorage();

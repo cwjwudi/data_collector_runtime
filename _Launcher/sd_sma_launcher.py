@@ -53,6 +53,13 @@ from launcher_settings import (  # noqa: E402
 )
 from launcher_supervisor import ServiceSupervisor  # noqa: E402
 from launcher_web import ManagementServer, create_management_app  # noqa: E402
+from sd_sma_common.language_manager import (  # noqa: E402
+    LanguageConfigStore,
+    LanguageOpcUaWatcher,
+    LanguageStateStore,
+    resolve_language_config_path,
+    resolve_language_state_path,
+)
 from sd_sma_common.opcua_manager import default_config_store as default_opcua_config_store  # noqa: E402
 from sd_sma_common.session_bridge import load_or_create_secret  # noqa: E402
 from sd_sma_common.runtime_paths import resolve_data_root, runtime_path  # noqa: E402
@@ -1326,6 +1333,9 @@ def main() -> int:
         database_controller = DatabaseController(security, supervisor, config_dir_from_service(collector_service),
                                                  resolve_path(collector_service['cwd']), database)
         opcua_store = default_opcua_config_store(DATA_ROOT)
+        language_config = LanguageConfigStore(resolve_language_config_path(DATA_ROOT))
+        language_state = LanguageStateStore(resolve_language_state_path(DATA_ROOT))
+        language_watcher = LanguageOpcUaWatcher(language_config, language_state, opcua_store)
         app = create_management_app(
             supervisor,
             security,
@@ -1334,11 +1344,15 @@ def main() -> int:
             network,
             database_controller,
             opcua_store=opcua_store,
+            language_config=language_config,
+            language_state=language_state,
+            language_watcher=language_watcher,
         )
         management_server = ManagementServer(app, host=management_host, port=management_port)
         network.attach_management_server(management_server)
         LAUNCHER_STOP_FILE.unlink(missing_ok=True)
         try:
+            language_watcher.start()
             management_server.start()
             local_management_url = f"http://127.0.0.1:{management_port}"
             print(f"[management] {local_management_url} ({network_store.mode})")
@@ -1358,6 +1372,7 @@ def main() -> int:
                     if resource_monitor is not None:
                         resource_monitor.maybe_sample(supervisor.processes())
         finally:
+            language_watcher.stop()
             management_server.stop()
             clean = supervisor.shutdown(terminate_processes)
             LAUNCHER_STOP_FILE.unlink(missing_ok=True)

@@ -34,7 +34,7 @@ MACHINE_TOKEN_HEADER = "X-SD-SMA-Token"
 DEFAULT_ENDPOINT = "opc.tcp://127.0.0.1:4840"
 DEFAULT_USER = "sdsma"
 DEFAULT_PASSWORD = "123"  # matches Physical/.../User.user Description for sdsma
-EXEMPT_PATHS = frozenset({"/api/health"})
+EXEMPT_PATHS = frozenset({"/api/health", "/api/i18n/state"})
 MAX_SLOTS = 4
 ROLES_PENDING = 3
 

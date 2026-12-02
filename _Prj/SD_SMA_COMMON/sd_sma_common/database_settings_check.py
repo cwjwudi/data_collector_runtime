@@ -171,7 +171,8 @@ function element(tag) {
 }
 const panel = element('div');
 context.document = {createElement: element, getElementById: () => panel};
-context.SdI18n = {t: key => key};
+context.SdI18n = {t: key => key, onChange() {}};
+context.t = key => key;
 context.currentConfig = config;
 config.database.auto_create = true;
 config.database.host = 'hidden-db-host';
@@ -183,7 +184,7 @@ for (const enabled of [false, true]) {
   vm.runInContext('renderDatabase()', context);
   const text = nodes.map(node => node.textContent).join(' ');
   assert.ok(text.includes('collector.database.dataGroups'));
-  assert.ok(text.includes('持久化队列'));
+  assert.ok(text.includes('collector.config.queueTitle'));
   assert.ok(!text.includes('自动创建数据库') && !text.includes('ROOT'));
   assert.ok(!nodes.some(node => node.value === 'hidden-db-host' || node.textContent === 'mysql'));
   assert.equal(nodes.filter(node => node.type === 'checkbox').length, 1);
