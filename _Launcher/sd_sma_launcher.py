@@ -409,6 +409,35 @@ _ORIGINAL_STDOUT: TextIO | None = None
 _ORIGINAL_STDERR: TextIO | None = None
 
 
+def disable_windows_console_quick_edit() -> bool:
+    """Disable Windows console QuickEdit mode so mouse clicks cannot freeze stdout/stderr."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetConsoleMode.restype = wintypes.BOOL
+    kernel32.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.SetConsoleMode.restype = wintypes.BOOL
+
+    handle = kernel32.GetStdHandle(wintypes.DWORD(-10))  # STD_INPUT_HANDLE
+    invalid_handle = ctypes.c_void_p(-1).value
+    if not handle or handle == invalid_handle:
+        return False
+    mode = wintypes.DWORD()
+    if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+        return False
+    # Win32 SetConsoleMode requires ENABLE_EXTENDED_FLAGS (0x0080) when modifying ENABLE_QUICK_EDIT_MODE (0x0040).
+    new_mode = (mode.value | 0x0080) & ~0x0040
+    if new_mode == mode.value:
+        return True
+    return bool(kernel32.SetConsoleMode(handle, new_mode))
+
+
 def setup_launcher_file_logging() -> Path:
     """Mirror launcher stdout/stderr into logs/launcher/launcher.log."""
     global _LAUNCHER_LOG_HANDLE, _ORIGINAL_STDOUT, _ORIGINAL_STDERR
@@ -1266,6 +1295,7 @@ def main() -> int:
     temp_dir.mkdir(parents=True, exist_ok=True)
     os.environ.update(TEMP=str(temp_dir), TMP=str(temp_dir))
     install_signal_handlers(_SHUTDOWN_EVENT)
+    disable_windows_console_quick_edit()
     launcher_log = setup_launcher_file_logging()
     print(f"[log] launcher file: {launcher_log}")
     print(f"[data] runtime root: {DATA_ROOT}")
