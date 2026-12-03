@@ -5,7 +5,7 @@
   #error OutputDir must be supplied by build_installer_package.ps1
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.1.0"
+  #define AppVersion "1.1.1"
 #endif
 #ifndef VCRuntimeVersion
   #error VCRuntimeVersion must be supplied by build_installer_package.ps1
@@ -29,6 +29,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename=SD_SMA_Setup_{#AppVersion}
+DiskSpanning=yes
+DiskSliceSize=95000000
+SlicesPerDisk=1
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern

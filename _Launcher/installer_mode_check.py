@@ -43,6 +43,7 @@ def main():
     assert 'Flags: exclusive unchecked' in tasks[1]
     assert "RunRequiredScript('Initialize-SD_SMA.ps1', '-LegacyProgramRoot" in source
     assert r'DefaultDirName={autopf}\SmartData' + '\nUsePreviousAppDir=UsePreviousProgramDir' in source
+    assert 'DiskSpanning=yes' in source and 'DiskSliceSize=95000000' in source
     assert r'AppId={{C54F5E47-9517-4D29-9E4B-7380996A19C4}' in source
     assert "RunRequiredScript('Manage-SD_SMA-Database.ps1', '-Action Initialize')" in source
     assert "if WizardIsTaskSelected('servicemode') then" in source
@@ -77,6 +78,7 @@ def main():
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert (root / "Output" / "SD_SMA_Setup_0.0.0.exe").is_file()
+        assert (root / "Output" / "SD_SMA_Setup_0.0.0-1.bin").is_file()
 
         installed = root / 'SmartData/runtime/launcher_config.json'
         installed.parent.mkdir(parents=True)

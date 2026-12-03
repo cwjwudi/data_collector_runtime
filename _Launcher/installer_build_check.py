@@ -15,6 +15,7 @@ def main():
     portable = (builder.parent / 'build_portable_package.ps1').read_text(encoding='utf-8-sig')
     assert '"launcher_database.py"' in source and '"launcher_database.py"' in portable
     assert '--include-package=sqlite3' in source
+    assert '--include-module=cryptography.fernet' in source
     assert '--include-module=asyncua' in source
     assert '--nofollow-import-to=asyncua.server.standard_address_space' in source
     requirements = (builder.parent.parent / 'requirements-unified.txt').read_text(encoding='utf-8-sig')

@@ -1,7 +1,7 @@
 ﻿param(
     [string]$OutputDir = "",
     [string]$Python = "",
-    [string]$Version = "1.1.0",
+    [string]$Version = "1.1.1",
     [string]$PipIndexUrl = "https://pypi.tuna.tsinghua.edu.cn/simple",
     [string]$PipTrustedHost = "pypi.tuna.tsinghua.edu.cn",
     [string]$HttpProxy = "",
@@ -270,6 +270,7 @@ New-Item -ItemType Directory -Force -Path $NuitkaOutput | Out-Null
     --python-flag=no_docstrings `
     --include-package=psutil `
     --include-package=sqlite3 `
+    --include-module=cryptography.fernet `
     --include-module=asyncua `
     --include-distribution-metadata=asyncua `
     --nofollow-import-to=asyncua.server.standard_address_space `
@@ -370,6 +371,18 @@ $InstallerExe = Join-Path $InstallerOutput "SD_SMA_Setup_$Version.exe"
 if (-not (Test-Path -LiteralPath $InstallerExe)) {
     throw "Installer output not found: $InstallerExe"
 }
+$InstallerFiles = @(Get-ChildItem -LiteralPath $InstallerOutput -File | Where-Object {
+    $_.Name -eq "SD_SMA_Setup_$Version.exe" -or $_.Name -like "SD_SMA_Setup_$Version-*.bin"
+} | Sort-Object Name)
+$MaxSingleFileBytes = 100 * 1000 * 1000
+foreach ($file in $InstallerFiles) {
+    if ($file.Length -gt $MaxSingleFileBytes) {
+        throw "Installer output file exceeds 100 MB limit: $($file.FullName) ($($file.Length) bytes)"
+    }
+}
 Write-Host "[done] installer: $InstallerExe"
+foreach ($file in $InstallerFiles) {
+    Write-Host ("[done] output file: {0} ({1:N2} MB / {2} bytes)" -f $file.Name, ($file.Length / 1MB), $file.Length)
+}
 Write-Host "[done] one shared service runtime: $PackageRoot\.venv"
 Write-Host "[done] pinned MariaDB server and clients included"
