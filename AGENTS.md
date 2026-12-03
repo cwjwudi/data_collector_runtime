@@ -154,7 +154,8 @@ SD SMA Runtime 为独立运行时工程：统一 Launcher 管理 4 个 FastAPI �
 每次改动的交付必须满足，缺一不算完成：
 
 1. **验证跑过并贴结果**：
-   - **涉及 Python 代码**：交付前运行 `& .\.venv\Scripts\python.exe selfcheck.py`（自动发现并运行所有 `*_check.py`），汇报中附上最后的 `x/y passed` 行；新增逻辑必须新增/更新对应 `*_check.py`。
+   - **涉及 Python 代码**：交付前运行 `& .\.venv\Scripts\python.exe -u selfcheck.py`（自动发现并运行所有 `*_check.py`），汇报中附上最后的 `x/y passed` 行；新增逻辑必须新增/更新对应 `*_check.py`。
+     - **Windows 沙箱阻塞注意**：在禁止回环网络的终端沙箱中，任何创建 `asyncio` 事件循环或使用 FastAPI `TestClient` 的自检脚本（如 `database_binding_check.py`、`web_i18n_check.py`）都会卡死在 CPython `socket._fallback_socketpair()` 的 `127.0.0.1` `accept()` 上直至 180s 超时。这属于沙箱网络隔离限制而非代码 bug，**不要为此修改业务或测试的事件循环**；运行 `selfcheck.py` 时加 `-u` 关闭缓冲，一旦发现卡在首个 `asyncio`/`TestClient` 脚本应立即中止，改在沙箱外（经用户批准）或提示用户在本机终端执行。
    - **涉及 B&R AS/PLC 代码（`_AS/`）**：通过 `br-plc-toolchain` 执行 `inspect` + `build`（按需 ARsim 部署与在线验证/Logger 检查），**分别汇报**编译、部署、PVI/Runtime 与应用验证结果及日志/局限。
 2. **文档不散落**：不新建顶层 `.md`/`.html`；说明写进 commit message 或代码 docstring。确需成文，放 `_Prj/<服务>/docs/` 下并在汇报中说明理由。
 3. **汇报三要素**：改了哪些文件、怎么验证的（自检/编译/仿真输出与命令）、遗留什么（未覆盖项、已知边界）。没有验证项时写"仅静态检查"。
