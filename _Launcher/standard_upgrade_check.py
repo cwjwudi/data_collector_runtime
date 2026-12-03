@@ -19,7 +19,7 @@ def main():
         defaults['managed_database']['enabled'] = True
         (package / '_Launcher/launcher_config.json').write_text(json.dumps(defaults), encoding='utf-8')
         data = root / 'data'
-        config = data / 'config/launcher/launcher_config.json'
+        config = data / 'runtime/launcher_config.json'
         config.parent.mkdir(parents=True)
         command = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
                    str(launcher / 'installer/Update-SD_SMA-LauncherConfig.ps1'),

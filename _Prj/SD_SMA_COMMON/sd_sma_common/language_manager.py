@@ -12,6 +12,11 @@ from pathlib import Path
 import threading
 from typing import Any, Mapping
 
+from sd_sma_common.launcher_config_store import (
+    read_launcher_section,
+    resolve_launcher_config_path,
+    write_launcher_section,
+)
 from sd_sma_common.opcua_manager import (
     OpcUaConfigStore,
     OpcUaConnectionManager,
@@ -232,12 +237,7 @@ def resolve_language_config_path(data_root: Path | None = None) -> Path:
     explicit = (os.getenv(ENV_LANGUAGE_CONFIG) or "").strip()
     if explicit:
         return Path(os.path.expandvars(explicit))
-    if data_root is not None:
-        return Path(data_root) / "config" / "language.json"
-    if (os.getenv("SD_SMA_DATA_ROOT") or "").strip():
-        return resolve_data_root() / "config" / "language.json"
-    repo_root = Path(__file__).resolve().parents[3]
-    return repo_root / "config" / "language.json"
+    return resolve_launcher_config_path(data_root)
 
 
 def resolve_language_state_path(data_root: Path | None = None) -> Path:
@@ -314,7 +314,7 @@ def validate_language_config(data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class LanguageConfigStore:
-    """Atomic JSON store for DATA_ROOT/config/language.json."""
+    """Atomic JSON store for language settings in DATA_ROOT/config/launcher/default.json."""
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path) if path is not None else resolve_language_config_path()
@@ -322,20 +322,19 @@ class LanguageConfigStore:
 
     def load(self) -> dict[str, Any]:
         with self._lock:
-            if not self.path.exists():
+            raw = read_launcher_section(self.path, "language")
+            if raw is None:
                 return default_language_config()
             try:
-                with self.path.open("r", encoding="utf-8") as fh:
-                    raw = json.load(fh)
                 return validate_language_config(raw)
-            except (OSError, json.JSONDecodeError, ValueError) as exc:
+            except ValueError as exc:
                 logger.warning("Failed to load language config %s, using default: %s", self.path, exc)
                 return default_language_config()
 
     def save(self, data: Mapping[str, Any]) -> dict[str, Any]:
         validated = validate_language_config(data)
         with self._lock:
-            _atomic_write_json(self.path, validated)
+            write_launcher_section(self.path, "language", validated)
         return validated
 
 

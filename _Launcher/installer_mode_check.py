@@ -78,7 +78,7 @@ def main():
         assert result.returncode == 0, result.stdout + result.stderr
         assert (root / "Output" / "SD_SMA_Setup_0.0.0.exe").is_file()
 
-        installed = root / 'SmartData/config/launcher/launcher_config.json'
+        installed = root / 'SmartData/runtime/launcher_config.json'
         installed.parent.mkdir(parents=True)
         error_file = root / 'preflight-error.txt'
         env = {key: value for key, value in os.environ.items() if key.lower() not in ('programdata', 'psmodulepath')}
@@ -226,9 +226,9 @@ $calls | ConvertTo-Json -Compress
             calls = json.loads(result.stdout)
             if kind == 'database':
                 assert calls == [
-                    f'--config {root / "service-data/SmartData/config/launcher/launcher_config.json"} --initialize-database',
+                    f'--config {root / "service-data/SmartData/runtime/launcher_config.json"} --initialize-database',
                     *([] if exists else ['install']), 'start-database',
-                    f'--config {root / "service-data/SmartData/config/launcher/launcher_config.json"} --check-database',
+                    f'--config {root / "service-data/SmartData/runtime/launcher_config.json"} --check-database',
                 ], calls
             else:
                 assert calls == [*([] if exists else ['install']), 'config SD_SMA depend= /', 'start'], calls

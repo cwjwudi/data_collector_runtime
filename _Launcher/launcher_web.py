@@ -37,6 +37,30 @@ MANAGED_DB_SERVICES = {"collector_web", "query_web", "db_admin"}
 MANAGED_OPCUA_SERVICES = ("collector_web", "query_web")
 
 
+class _LocalOriginGuardMiddleware:
+    def __init__(self, app: Any, database: Any | None = None) -> None:
+        self.app = app
+        self.database = database
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            method = str(scope.get("method", "GET")).upper()
+            if method not in {"GET", "HEAD", "OPTIONS"}:
+                if self.database is not None and self.database.applying:
+                    response = Response("Database switch in progress", status_code=409)
+                    await response(scope, receive, send)
+                    return
+                headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers") or ()}
+                origin = headers.get("origin", "").strip()
+                origin_host = urlsplit(origin).netloc.lower() if origin else ""
+                request_host = headers.get("host", "").strip().lower()
+                if origin and (urlsplit(origin).scheme not in {"http", "https"} or origin_host != request_host):
+                    response = Response("Forbidden origin", status_code=403)
+                    await response(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
+
+
 def create_management_app(
     supervisor: Any,
     security: LauncherSecurityStore,
@@ -76,17 +100,7 @@ def create_management_app(
             supervisor.restart_if_running(affected)
         return affected
 
-    @app.middleware("http")
-    async def local_origin_guard(request: Request, call_next: Any) -> Response:
-        if request.method not in {"GET", "HEAD", "OPTIONS"}:
-            if database is not None and database.applying:
-                return Response('Database switch in progress', status_code=409)
-            origin = request.headers.get("origin", "").strip()
-            origin_host = urlsplit(origin).netloc.lower() if origin else ""
-            request_host = request.headers.get("host", "").strip().lower()
-            if origin and (urlsplit(origin).scheme not in {"http", "https"} or origin_host != request_host):
-                return Response("Forbidden origin", status_code=403)
-        return await call_next(request)
+    app.add_middleware(_LocalOriginGuardMiddleware, database=database)
 
     def hmi_user(request: Request) -> str | None:
         secret = (os.environ.get("SD_SMA_SESSION_SECRET") or "").strip()
@@ -508,10 +522,19 @@ def create_management_app(
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
         service_names = [str(item) for item in result.get("services") or [result["service"]]]
+        launcher_imported = "launcher" in service_names
+        restart_targets = [name for name in service_names if name != "launcher"]
+        if launcher_imported:
+            security.reload_database()
+            for dep in (*MANAGED_OPCUA_SERVICES, *MANAGED_DB_SERVICES):
+                if dep not in restart_targets:
+                    restart_targets.append(dep)
+            await lang_watcher.sync_once_async(lang_cfg_store.load())
+            lang_watcher.trigger_refresh()
         before = {item["name"]: item for item in supervisor.status()["services"]}
         running_services = [
             name
-            for name in service_names
+            for name in restart_targets
             if before.get(name, {}).get("desired_running") and before.get(name, {}).get("pid")
         ]
         if running_services:
@@ -537,6 +560,10 @@ def create_management_app(
                 for name in running_services
             ):
                 importer.rollback(result)
+                if launcher_imported:
+                    security.reload_database()
+                    await lang_watcher.sync_once_async(lang_cfg_store.load())
+                    lang_watcher.trigger_refresh()
                 for name in running_services:
                     supervisor.command(name, "start")
                 raise HTTPException(500, "新配置健康检查失败，已恢复原配置并重新启动服务")
@@ -557,7 +584,18 @@ class ManagementServer:
         self._lock = threading.RLock()
 
     def _new_server(self, host: str) -> uvicorn.Server:
-        return uvicorn.Server(uvicorn.Config(self.app, host=host, port=self.port, log_level="info", access_log=False))
+        # Avoid CPython 3.12 Windows ProactorEventLoop InvalidStateError in IocpProactor._poll.
+        loop_mode = "asyncio:SelectorEventLoop" if os.name == "nt" else "auto"
+        return uvicorn.Server(
+            uvicorn.Config(
+                self.app,
+                host=host,
+                port=self.port,
+                log_level="info",
+                access_log=False,
+                loop=loop_mode,
+            )
+        )
 
     def start(self) -> None:
         with self._lock:

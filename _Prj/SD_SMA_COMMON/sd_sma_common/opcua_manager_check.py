@@ -377,7 +377,7 @@ def check_service_integrations() -> None:
             try:
                 os.environ["SD_SMA_OPCUA_TEST_ROOT"] = str(tmp_path)
                 os.environ["SD_SMA_DATA_ROOT"] = "%SD_SMA_OPCUA_TEST_ROOT%" if os.name == "nt" else "$SD_SMA_OPCUA_TEST_ROOT"
-                assert resolve_opcua_config_path() == (tmp_path / "config" / "opcua.json").resolve()
+                assert resolve_opcua_config_path() == (tmp_path / "config" / "launcher" / "default.json").resolve()
             finally:
                 if prev_cfg is not None:
                     os.environ[ENV_OPCUA_CONFIG] = prev_cfg

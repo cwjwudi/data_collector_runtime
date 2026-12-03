@@ -7,14 +7,35 @@ import hmac
 import json
 import os
 import secrets
+import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any, Mapping
 
+_COMMON_ROOT = Path(__file__).resolve().parent.parent / "_Prj" / "SD_SMA_COMMON"
+if _COMMON_ROOT.is_dir() and str(_COMMON_ROOT) not in sys.path:
+    sys.path.insert(0, str(_COMMON_ROOT))
+
+from sd_sma_common.launcher_config_store import write_launcher_section
+from sd_sma_common.password_store import decrypt_portable_password, encrypt_portable_password
+
 
 PBKDF2_ITERATIONS = 310_000
 DATABASE_SERVICES = ('collector_web', 'query_web', 'db_admin')
+_PIN_KEYS = ("version", "pin_mode", "pin_salt", "pin_hash")
+_DB_KEYS = ("database_binding", "credentials", "assignments")
+
+
+def _encrypt_credentials(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    encrypted: list[dict[str, Any]] = []
+    for raw in rows:
+        item = dict(raw)
+        item.pop("password_protected", None)
+        if "password" in item:
+            item["password"] = encrypt_portable_password(item.get("password") or "")
+        encrypted.append(item)
+    return encrypted
 
 
 def _atomic_json(path: Path, data: Mapping[str, Any]) -> None:
@@ -25,8 +46,23 @@ def _atomic_json(path: Path, data: Mapping[str, Any]) -> None:
 
 
 class LauncherSecurityStore:
-    def __init__(self, path: Path, *, session_seconds: int = 15 * 60, managed_credentials: Mapping | None = None, managed_loader=None, database_configuration_required: bool = False) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        session_seconds: int = 15 * 60,
+        managed_credentials: Mapping | None = None,
+        managed_loader=None,
+        database_configuration_required: bool = False,
+        database_config_path: Path | None = None,
+    ) -> None:
         self.path = path
+        if database_config_path is not None:
+            self.database_config_path: Path | None = Path(database_config_path)
+        elif self.path.parent.name.lower() == "secrets":
+            self.database_config_path = self.path.parent.parent / "config" / "launcher" / "default.json"
+        else:
+            self.database_config_path = None
         self._configuration_required = database_configuration_required
         self.managed_credentials = dict(managed_credentials or {})
         self.managed_loader = managed_loader
@@ -40,34 +76,140 @@ class LauncherSecurityStore:
         self._data = self._load()
         self.database_error = self._binding_error(self._data)
 
+    def _read_database_section(self) -> tuple[dict[str, Any] | None, str]:
+        if self.database_config_path is None or not self.database_config_path.exists():
+            return None, ""
+        try:
+            raw = json.loads(self.database_config_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError, TypeError):
+            return None, "数据库安全配置无法读取，请修复原文件后重启管理中心"
+        if not isinstance(raw, dict):
+            return None, "数据库安全配置必须为 JSON 对象"
+        section = raw.get("database")
+        if section is None:
+            return None, ""
+        if not isinstance(section, dict):
+            return None, "数据库安全配置必须为 JSON 对象"
+        return dict(section), ""
+
+    def _normalize_database_fields(self, source: Mapping[str, Any]) -> dict[str, Any]:
+        db_data = {key: copy.deepcopy(source[key]) for key in _DB_KEYS if key in source}
+        if self._configuration_required and "database_binding" not in db_data:
+            db_data["credentials"] = []
+            db_data["assignments"] = {}
+        db_data.setdefault("credentials", [])
+        db_data.setdefault("assignments", {})
+        if (
+            not isinstance(db_data["credentials"], list)
+            or not all(isinstance(row, dict) for row in db_data["credentials"])
+            or not isinstance(db_data["assignments"], dict)
+        ):
+            raise ValueError("Invalid credential data")
+        return db_data
+
     def _load(self) -> dict[str, Any]:
+        pin_raw: dict[str, Any] = {}
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                if self._configuration_required and 'database_binding' not in raw:
-                    raw['credentials'] = []
-                    raw['assignments'] = {}
-                raw.setdefault("version", 1)
-                raw.setdefault("credentials", [])
-                raw.setdefault("assignments", {})
-                if not isinstance(raw['credentials'], list) or not all(isinstance(row, dict) for row in raw['credentials']) or not isinstance(raw['assignments'], dict):
-                    raise ValueError('Invalid credential data')
-                return raw
-            self.load_error = '数据库安全配置必须为 JSON 对象'
+                pin_raw = raw
+            else:
+                self.load_error = "数据库安全配置必须为 JSON 对象"
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError):
-            self.load_error = '数据库安全配置无法读取，请修复原文件后重启管理中心'
-        return {"version": 1, "credentials": [], "assignments": {}}
+            self.load_error = "数据库安全配置无法读取，请修复原文件后重启管理中心"
 
-    def _save(self) -> None:
+        db_section, db_err = self._read_database_section()
+        if db_err and not self.load_error:
+            self.load_error = db_err
+
+        result: dict[str, Any] = {"version": int(pin_raw.get("version") or 1)}
+        for key in _PIN_KEYS:
+            if key in pin_raw:
+                result[key] = copy.deepcopy(pin_raw[key])
+
+        db_source = db_section if db_section is not None else pin_raw
+        try:
+            result.update(self._normalize_database_fields(db_source))
+        except ValueError:
+            if not self.load_error:
+                self.load_error = "数据库安全配置无法读取，请修复原文件后重启管理中心"
+            result["credentials"] = []
+            result["assignments"] = {}
+            result.pop("database_binding", None)
+        return result
+
+    def reload_database(self) -> None:
+        """Reload database binding/credentials from disk after external config import or rollback."""
+        with self._lock:
+            self.load_error = ""
+            db_section, db_err = self._read_database_section()
+            if db_err:
+                self.load_error = db_err
+                return
+            source: Mapping[str, Any] = db_section if db_section is not None else {}
+            if db_section is None and self.path.exists():
+                try:
+                    raw = json.loads(self.path.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        source = raw
+                except (OSError, ValueError, TypeError):
+                    self.load_error = "数据库安全配置无法读取，请修复原文件后重启管理中心"
+                    return
+            try:
+                normalized = self._normalize_database_fields(source)
+            except ValueError:
+                self.load_error = "数据库安全配置无法读取，请修复原文件后重启管理中心"
+                return
+            for key in _DB_KEYS:
+                self._data.pop(key, None)
+            self._data.update(normalized)
+            self.database_error = self._binding_error(self._data)
+
+    def _save_pin(self) -> None:
         if self.load_error:
             raise RuntimeError(self.load_error)
-        _atomic_json(self.path, self._data)
+        if self.database_config_path is None:
+            self._save_combined()
+            return
+        payload = {"version": int(self._data.get("version") or 1)}
+        for key in _PIN_KEYS:
+            if key in self._data:
+                payload[key] = self._data[key]
+        _atomic_json(self.path, payload)
         try:
             self.path.chmod(0o600)
         except OSError:
             pass
+
+    def _save_database(self, data: dict[str, Any] | None = None) -> None:
+        if self.load_error:
+            raise RuntimeError(self.load_error)
+        target = self._data if data is None else data
+        target["credentials"] = _encrypt_credentials(target.get("credentials", []))
+        if self.database_config_path is None:
+            self._save_combined(target)
+            return
+        db_payload: dict[str, Any] = {
+            "credentials": target["credentials"],
+            "assignments": dict(target.get("assignments", {})),
+        }
+        if "database_binding" in target:
+            db_payload["database_binding"] = copy.deepcopy(target["database_binding"])
+        write_launcher_section(self.database_config_path, "database", db_payload)
+
+    def _save_combined(self, data: dict[str, Any] | None = None) -> None:
+        target = self._data if data is None else data
+        target["credentials"] = _encrypt_credentials(target.get("credentials", []))
+        _atomic_json(self.path, target)
+        try:
+            self.path.chmod(0o600)
+        except OSError:
+            pass
+
+    def _save(self) -> None:
+        self._save_pin()
 
     @property
     def database_configuration_required(self) -> bool:
@@ -202,14 +344,16 @@ class LauncherSecurityStore:
             }
             password = str(payload.get("password") or "")
             if password:
-                result["password"] = password
+                result["password"] = encrypt_portable_password(password)
             elif not result.get("password"):
                 raise ValueError("新凭据必须输入密码")
+            else:
+                result["password"] = encrypt_portable_password(result["password"])
             result.pop("password_protected", None)
             rows = [row for row in rows if str(row.get("id")) != credential_id]
             rows.append(result)
             self._data["credentials"] = rows
-            self._save()
+            self._save_database()
             return next(row for row in self.public_credentials()["credentials"] if row["id"] == credential_id)
 
     def delete_credential(self, credential_id: str) -> None:
@@ -222,7 +366,7 @@ class LauncherSecurityStore:
             self._data["assignments"] = {
                 service: value for service, value in assignments.items() if str(value) != credential_id
             }
-            self._save()
+            self._save_database()
 
     def assign(self, service: str, credential_id: str | None) -> None:
         with self._lock:
@@ -236,7 +380,7 @@ class LauncherSecurityStore:
             else:
                 assignments.pop(service, None)
             self._data["assignments"] = assignments
-            self._save()
+            self._save_database()
 
     def credential_for_service(self, service: str) -> dict[str, Any] | None:
         with self._lock:
@@ -263,7 +407,7 @@ class LauncherSecurityStore:
         if row is None:
             return None
         row.pop("password_protected", None)
-        row["password"] = str(row.get("password") or "")
+        row["password"] = decrypt_portable_password(row.get("password") or "")
         return row
 
     def _managed_for_service(self, service: str, *, required: bool = False) -> dict | None:
@@ -289,7 +433,8 @@ class LauncherSecurityStore:
             if not row:
                 return '统一选择引用的外部凭据不存在，请重新应用配置'
             if (row.get('engine') != 'mysql' or not all(isinstance(row.get(key), str) and row[key] for key in
-                    ('host', 'database', 'username', 'password')) or not isinstance(row.get('port'), int) or not 1 <= row['port'] <= 65535):
+                    ('host', 'database', 'username')) or not decrypt_portable_password(row.get('password'))
+                    or not isinstance(row.get('port'), int) or not 1 <= row['port'] <= 65535):
                 return '统一选择引用的外部连接参数损坏，请重新应用配置'
         return ''
 
@@ -312,9 +457,10 @@ class LauncherSecurityStore:
             updated = {key: value for key, value in self._data.items()
                        if key not in ('database_binding', 'assignments', 'credentials')}
             updated.update(copy.deepcopy(snapshot))
-            _atomic_json(self.path, updated)
+            updated["credentials"] = _encrypt_credentials(updated.get("credentials", []))
+            self._save_database(updated)
             self._data = updated
-            self.database_error = self._binding_error(updated)
+            self.database_error = self._binding_error(self._data)
 
     def apply_database_binding(self, binding: dict, credential: dict | None = None) -> None:
         """Only the quiesced Launcher apply flow may commit an effective selection."""
@@ -340,7 +486,7 @@ class LauncherSecurityStore:
         if row is None:
             return None
         row.pop("password_protected", None)
-        row["password"] = str(row.get("password") or "")
+        row["password"] = decrypt_portable_password(row.get("password") or "")
         return row
 
     def services_for_credential(self, credential_id: str) -> list[str]:

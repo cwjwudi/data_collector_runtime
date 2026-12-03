@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "opcua": {
+    "version": 1,
+    "default_endpoint": "arsim_cp1586",
+    "endpoints": {
+      "arsim_cp1586": {
+        "endpoint_url": "opc.tcp://127.0.0.1:4840/",
+        "username": "",
+        "namespace": 6,
+        "timeout_s": 5.0,
+        "password": ""
+      }
+    }
+  },
+  "language": {
+    "version": 1,
+    "mode": "opcua",
+    "manual_lang": "zh-CN",
+    "opcua": {
+      "endpoint_ref": "",
+      "node_id": "ns=6;s=::AsGlobalPV:gDataSQLOperate.Language",
+      "poll_interval_s": 1.0
+    }
+  }
+}

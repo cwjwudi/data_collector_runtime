@@ -14,6 +14,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from sd_sma_common.launcher_config_store import (
+    read_launcher_section,
+    resolve_launcher_config_path,
+    write_launcher_section,
+)
 from sd_sma_common.password_store import (
     migrate_password_mapping,
     password_is_configured,
@@ -70,19 +75,11 @@ def password_fingerprint(password: str) -> str:
 
 
 def resolve_opcua_config_path(data_root: Path | None = None) -> Path:
-    """Locate centralized config/opcua.json under SD_SMA_DATA_ROOT or repository root."""
+    """Locate centralized config/launcher/default.json under SD_SMA_DATA_ROOT or repository root."""
     explicit = (os.getenv(ENV_OPCUA_CONFIG) or "").strip()
     if explicit:
         return Path(os.path.expandvars(explicit))
-    if data_root is not None:
-        return Path(data_root) / "config" / "opcua.json"
-    if (os.getenv("SD_SMA_DATA_ROOT") or "").strip():
-        return resolve_data_root() / "config" / "opcua.json"
-    cwd_candidate = Path("config") / "opcua.json"
-    if cwd_candidate.exists():
-        return cwd_candidate
-    repo_root = Path(__file__).resolve().parents[3]
-    return repo_root / "config" / "opcua.json"
+    return resolve_launcher_config_path(data_root)
 
 
 @dataclass(frozen=True)
@@ -126,7 +123,7 @@ def _safe_float(value: Any, default: float, *, minimum: float | None = None) -> 
 
 
 class OpcUaConfigStore:
-    """Read/write centralized multi-endpoint OPC UA configuration (DATA_ROOT/config/opcua.json)."""
+    """Read/write centralized multi-endpoint OPC UA configuration (DATA_ROOT/config/launcher/default.json)."""
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path) if path is not None else resolve_opcua_config_path()
@@ -136,14 +133,7 @@ class OpcUaConfigStore:
         return self.path.parent
 
     def load_raw(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"version": 1, "default_endpoint": "", "endpoints": {}}
-        try:
-            with self.path.open("r", encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, json.JSONDecodeError) as exc:
-            logger.warning("Failed to load centralized OPC UA config %s: %s", self.path, exc)
-            return {"version": 1, "default_endpoint": "", "endpoints": {}}
+        data = read_launcher_section(self.path, "opcua")
         if not isinstance(data, dict):
             return {"version": 1, "default_endpoint": "", "endpoints": {}}
         raw_endpoints = data.get("endpoints")
@@ -182,11 +172,7 @@ class OpcUaConfigStore:
         return entry
 
     def _write_raw(self, data: dict[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(f".{self.path.name}.tmp")
-        with tmp.open("w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False, indent=2)
-        tmp.replace(self.path)
+        write_launcher_section(self.path, "opcua", data)
 
     def save_endpoint(
         self,

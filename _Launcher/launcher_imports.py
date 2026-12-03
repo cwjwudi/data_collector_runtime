@@ -15,16 +15,21 @@ if _COMMON_ROOT.is_dir() and str(_COMMON_ROOT) not in sys.path:
     sys.path.insert(0, str(_COMMON_ROOT))
 
 from sd_sma_common.filesystem_browser import FilesystemBrowser, FilesystemBrowserError, windows_removable_roots
+from sd_sma_common.password_store import encrypt_portable_password, is_encrypted_password
 
 
 SERVICE_FOLDERS = {
+    "launcher": "launcher",
     "collector_web": "collector",
     "query_web": "query_web",
     "db_admin": "db_admin",
     "report_copy": "report_copy",
 }
 
+SINGLE_FILE_SERVICES = {"launcher", "db_admin", "report_copy"}
+
 KNOWN_KEYS = {
+    "launcher": {"opcua", "language", "database"},
     "collector_web": {"communications", "connections", "data_groups", "database", "points", "logging"},
     "query_web": {"version", "name", "app_settings", "opcua", "query_view"},
     "db_admin": {"mysql_tools", "backup_dir", "default_connection", "allowed_browse_roots"},
@@ -32,6 +37,7 @@ KNOWN_KEYS = {
 }
 
 BUNDLE_FOLDER_ALIASES = {
+    "launcher": ("launcher", "SD_SMA_LAUNCHER"),
     "collector_web": ("collector", "collector_web", "SD_SMA_DATA_COLLECTOR"),
     "query_web": ("query_web", "SD_SMA_DATA_COLLECTOR_QUERY_WEB"),
     "db_admin": ("db_admin", "SD_SMA_DB_ADMIN"),
@@ -55,7 +61,16 @@ def _sanitize_secrets(value: Any, warnings: list[str], location: str = "") -> An
     for key, child in value.items():
         lowered = str(key).lower()
         child_location = f"{location}.{key}" if location else str(key)
-        if lowered in {"password", "password_enc", "clear_password", "password_configured"}:
+        if lowered == "password":
+            if child in (None, ""):
+                result[str(key)] = ""
+            elif is_encrypted_password(child):
+                result[str(key)] = child
+            else:
+                result[str(key)] = encrypt_portable_password(child)
+                warnings.append(f"已自动加密外部明文密码：{child_location}")
+            continue
+        if lowered in {"password_enc", "clear_password", "password_configured"}:
             if child not in (None, "", False):
                 warnings.append(f"已移除外部敏感字段：{child_location}")
             continue
@@ -67,20 +82,22 @@ class ConfigImportManager:
     def __init__(self, data_root: Path, *, preview_seconds: int = 10 * 60) -> None:
         self.data_root = data_root
         self.import_box = data_root / "ImportBox"
-        self.settings_path = data_root / "config" / "launcher" / "import_settings.json"
+        self.settings_path = data_root / "state" / "import_settings.json"
+        self._legacy_settings_path = data_root / "config" / "launcher" / "import_settings.json"
         self.preview_seconds = preview_seconds
         self._lock = threading.RLock()
         self._previews: dict[str, dict[str, Any]] = {}
         self.import_box.mkdir(parents=True, exist_ok=True)
 
     def settings(self) -> dict[str, Any]:
-        try:
-            raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
-            roots = raw.get("allowed_import_roots", [])
-            if isinstance(roots, list):
-                return {"allowed_import_roots": [str(item) for item in roots if str(item).strip()]}
-        except (OSError, ValueError, TypeError):
-            pass
+        for path in (self.settings_path, self._legacy_settings_path):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                roots = raw.get("allowed_import_roots", [])
+                if isinstance(roots, list):
+                    return {"allowed_import_roots": [str(item) for item in roots if str(item).strip()]}
+            except (OSError, ValueError, TypeError):
+                continue
         return {"allowed_import_roots": []}
 
     def update_settings(self, roots: list[str]) -> dict[str, Any]:
@@ -125,7 +142,7 @@ class ConfigImportManager:
             for target_service, source_dir in source_dirs.items():
                 candidates = self._candidate_files(target_service, [source_dir], browser)
                 files.extend(self._read_files(target_service, candidates, warnings))
-            return self._save_preview("all", list(SERVICE_FOLDERS), files, warnings)
+            return self._save_preview("all", list(source_dirs), files, warnings)
 
         candidates = self._candidate_files(service, paths, browser)
         warnings: list[str] = []
@@ -146,7 +163,7 @@ class ConfigImportManager:
                 raise ValueError(f"只允许 JSON 文件或目录：{authorized}")
         unique = {str(path.resolve(strict=True)): path.resolve(strict=True) for path in candidates}
         candidates = list(unique.values())
-        if service in {"db_admin", "report_copy"} and len(candidates) != 1:
+        if service in SINGLE_FILE_SERVICES and len(candidates) != 1:
             raise ValueError("该服务每次必须且只能导入一个 JSON 文件")
         if not candidates:
             raise ValueError("所选位置没有 JSON 文件")
@@ -164,7 +181,7 @@ class ConfigImportManager:
             if not (set(raw) & KNOWN_KEYS[service]):
                 raise ValueError(f"{source.name} 不像 {service} 的配置文件")
             sanitized = _sanitize_secrets(raw, warnings)
-            target_name = "default.json" if service in {"db_admin", "report_copy"} else source.name
+            target_name = "default.json" if service in SINGLE_FILE_SERVICES else source.name
             stat = source.stat()
             files.append(
                 {
@@ -190,13 +207,14 @@ class ConfigImportManager:
                     if not candidate.is_dir():
                         continue
                     config_child = candidate / "config"
-                    found[service] = config_child if config_child.is_dir() else candidate
-                    break
+                    source_dir = config_child if config_child.is_dir() else candidate
+                    if any(source_dir.glob("*.json")):
+                        found[service] = source_dir
+                        break
                 if service in found:
                     break
-        missing = [SERVICE_FOLDERS[item] for item in SERVICE_FOLDERS if item not in found]
-        if missing:
-            raise ValueError(f"配置文件夹缺少：{', '.join(missing)}")
+        if not found:
+            raise ValueError("所选目录中未找到任何可导入的模块配置文件")
         return found
 
     def _save_preview(

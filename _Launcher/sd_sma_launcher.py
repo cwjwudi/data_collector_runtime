@@ -1279,7 +1279,8 @@ def main() -> int:
         database = ManagedDatabase(PACKAGE_ROOT, DATA_ROOT, database_settings) if database_settings.get("enabled") else None
         security = LauncherSecurityStore(DATA_ROOT / "secrets" / "launcher_security.json",
                                          managed_loader=database.credentials if database else None,
-                                         database_configuration_required=bool(database_settings.get('configuration_required')))
+                                         database_configuration_required=bool(database_settings.get('configuration_required')),
+                                         database_config_path=DATA_ROOT / "config" / "launcher" / "default.json")
         if args.initialize_database or args.check_database:
             if database is None:
                 raise RuntimeError("Managed database is disabled in launcher configuration")

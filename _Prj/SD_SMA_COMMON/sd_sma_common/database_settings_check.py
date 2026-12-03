@@ -114,7 +114,9 @@ def check_query(directory):
     assert report["database_reached"]
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert not LEGACY.keys() & saved["app_settings"]["database"].keys()
-    assert saved["opcua"]["username"] == "plc-user" and saved["opcua"]["password"] == "plc-password"
+    from sd_sma_common.password_store import is_encrypted_password
+    assert saved["opcua"]["username"] == "plc-user" and is_encrypted_password(saved["opcua"]["password"])
+    assert store.get_opcua_settings()["password"] == "plc-password"
     assert not LEGACY.keys() & public["app_settings"]["database"].keys()
     assert profile["app_settings"]["database"]["password"] == LEGACY["password"]
     store.create_profile("copy.json")

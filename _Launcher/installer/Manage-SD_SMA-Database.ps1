@@ -18,12 +18,23 @@ $dataRoot = Join-Path $env:ProgramData 'SmartData'
 $serviceExe = Join-Path $ProgramRoot '_Service\SD_SMA_DB.exe'
 $launcher = Join-Path $ProgramRoot '_Launcher\SD_SMA_Launcher.exe'
 $legacyData = Join-Path $dataRoot 'SD SMA'
-$installedConfig = Join-Path $dataRoot 'config\launcher\launcher_config.json'
+$installedConfig = Join-Path $dataRoot 'runtime\launcher_config.json'
+if (-not (Test-Path -LiteralPath $installedConfig)) {
+    $legacyInstalledConfig = Join-Path $dataRoot 'config\launcher\launcher_config.json'
+    if (Test-Path -LiteralPath $legacyInstalledConfig) {
+        $installedConfig = $legacyInstalledConfig
+    }
+}
 if ($Action -eq 'Preflight' -and -not (Test-Path -LiteralPath (Join-Path $dataRoot 'state\runtime-path-migration.json'))) {
-    $legacyConfig = Join-Path $legacyData 'config\launcher\launcher_config.json'
-    if (Test-Path -LiteralPath $legacyConfig) {
-        $installedConfig = $legacyConfig
-        $dataRoot = $legacyData
+    foreach ($candidate in @(
+        (Join-Path $legacyData 'runtime\launcher_config.json'),
+        (Join-Path $legacyData 'config\launcher\launcher_config.json')
+    )) {
+        if (Test-Path -LiteralPath $candidate) {
+            $installedConfig = $candidate
+            $dataRoot = $legacyData
+            break
+        }
     }
 }
 if (-not $ConfigPath) { $ConfigPath = $installedConfig }
@@ -34,15 +45,30 @@ if ($Action -eq 'Preflight' -and (Test-Path -LiteralPath $installedConfig)) {
     $existing = $existingJson | ConvertFrom-Json
     $standardUpgrade = -not $existing.managed_database.enabled
 }
+$launcherConfigJsonPath = Join-Path $dataRoot 'config\launcher\default.json'
 $securityPath = Join-Path $dataRoot 'secrets\launcher_security.json'
 $externalMode = $false
-if (-not $standardUpgrade -and (Test-Path -LiteralPath $securityPath)) {
-    try { $security = Get-Content -LiteralPath $securityPath -Raw -Encoding UTF8 | ConvertFrom-Json }
-    catch { throw 'Cannot read database selection. Original credentials were retained; repair launcher_security.json before retrying.' }
-    if ($security.PSObject.Properties.Name -contains 'database_binding') {
-        if ($security.database_binding.mode -notin @('managed', 'external')) { throw 'Invalid database selection. Repair it in SD SMA management before retrying.' }
+if (-not $standardUpgrade) {
+    $bindingObj = $null
+    if (Test-Path -LiteralPath $launcherConfigJsonPath) {
+        try { $launcherCfg = Get-Content -LiteralPath $launcherConfigJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+        catch { throw 'Cannot read database selection. Original credentials were retained; repair config\launcher\default.json before retrying.' }
+        if ($launcherCfg.PSObject.Properties.Name -contains 'database' -and $launcherCfg.database -and
+            ($launcherCfg.database.PSObject.Properties.Name -contains 'database_binding')) {
+            $bindingObj = $launcherCfg.database.database_binding
+        }
     }
-    $externalMode = $security.database_binding.mode -eq 'external'
+    if (-not $bindingObj -and (Test-Path -LiteralPath $securityPath)) {
+        try { $security = Get-Content -LiteralPath $securityPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+        catch { throw 'Cannot read database selection. Original credentials were retained; repair launcher_security.json before retrying.' }
+        if ($security.PSObject.Properties.Name -contains 'database_binding') {
+            $bindingObj = $security.database_binding
+        }
+    }
+    if ($bindingObj) {
+        if ($bindingObj.mode -notin @('managed', 'external')) { throw 'Invalid database selection. Repair it in SD SMA management before retrying.' }
+        $externalMode = $bindingObj.mode -eq 'external'
+    }
 }
 
 function Get-RegisteredServicePath($Registration, [string]$Name) {

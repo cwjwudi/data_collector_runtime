@@ -52,7 +52,7 @@ if ($LASTEXITCODE -ne 0) { throw "Runtime data migration failed. Legacy files we
 if ($LASTEXITCODE -ne 0) { throw "Failed to prepare the installed Python runtime." }
 
 & (Join-Path $PSScriptRoot 'Update-SD_SMA-LauncherConfig.ps1') -ProgramRoot $programRoot -DataRoot $dataRoot
-foreach ($name in @("collector", "query_web", "db_admin", "report_copy")) {
+foreach ($name in @("launcher", "collector", "query_web", "db_admin", "report_copy")) {
     Copy-DefaultsIfEmpty `
         -Source (Join-Path $programRoot "config\$name") `
         -Destination (Join-Path $dataRoot "config\$name")
