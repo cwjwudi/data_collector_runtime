@@ -260,8 +260,10 @@
     const headerRow = document.createElement("tr");
     for (const column of columns || []) {
       const th = document.createElement("th");
-      const meta = displayMap[column] || { label_zh: column, label_en: column };
-      th.textContent = `${meta.label_zh || column} (${meta.label_en || column})`;
+      const meta = displayMap[column] || { name: column, label_zh: column, label_en: column };
+      th.textContent = typeof SdI18n !== "undefined" && typeof SdI18n.resolveColumnLabel === "function"
+        ? SdI18n.resolveColumnLabel(meta, column)
+        : (meta.label_zh || meta.label_en || column);
       headerRow.appendChild(th);
     }
     thead.appendChild(headerRow);

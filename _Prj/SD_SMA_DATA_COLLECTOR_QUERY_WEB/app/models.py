@@ -42,7 +42,7 @@ class HistoryQueryResponse(BaseModel):
     page_size: int
     columns: list[str]
     rows: list[dict[str, Any]]
-    display_columns: list[dict[str, str]] = Field(default_factory=list)
+    display_columns: list[dict[str, Any]] = Field(default_factory=list)
     missing_columns: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     pagination_mode: Literal["offset", "cursor"] = "offset"
@@ -73,6 +73,7 @@ class QueryTableColumnConfig(BaseModel):
     name: str
     label_en: str = ""
     label_zh: str = ""
+    labels: dict[str, str] = Field(default_factory=dict)
 
 
 class QueryTableConfigUpdateRequest(BaseModel):

@@ -18,7 +18,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
-from .config_manager import ConfigManager, UnifiedConfigStore, normalize_opcua_endpoint_url
+from .config_manager import (
+    ConfigManager,
+    UnifiedConfigStore,
+    build_display_columns,
+    normalize_opcua_endpoint_url,
+)
 from .database import QueryDatabase
 from .models import (
     GroupBaselineUpdateRequest,
@@ -803,14 +808,7 @@ def _plugin_runtime_snapshot(
         end_time=end_iso,
         columns=list(columns),
         rows=list(rows),
-        display_columns=[
-            {
-                "name": c,
-                "label_en": view.get("column_labels", {}).get(c, {}).get("label_en", c),
-                "label_zh": view.get("column_labels", {}).get(c, {}).get("label_zh", c),
-            }
-            for c in columns
-        ],
+        display_columns=build_display_columns(columns, view.get("column_labels")),
         warnings=list(warnings),
         executed_sql="",
     )
@@ -1495,7 +1493,7 @@ def history(req: HistoryQueryRequest, request: Request) -> HistoryQueryResponse:
         page_size=req.page_size,
         columns=columns,
         rows=rows,
-        display_columns=[{"name": c, "label_en": c, "label_zh": c} for c in columns],
+        display_columns=build_display_columns(columns),
         missing_columns=missing_columns,
         warnings=warnings,
         pagination_mode=req.pagination_mode,
@@ -1776,14 +1774,7 @@ def history_by_view(req: ViewHistoryQueryRequest, request: Request) -> HistoryQu
         page_size=history_req.page_size,
         columns=columns,
         rows=rows,
-        display_columns=[
-            {
-                "name": c,
-                "label_en": view.get("column_labels", {}).get(c, {}).get("label_en", c),
-                "label_zh": view.get("column_labels", {}).get(c, {}).get("label_zh", c),
-            }
-            for c in columns
-        ],
+        display_columns=build_display_columns(columns, view.get("column_labels")),
         missing_columns=missing_columns,
         warnings=warnings,
         pagination_mode=history_req.pagination_mode,

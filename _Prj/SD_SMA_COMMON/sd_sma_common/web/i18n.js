@@ -28,6 +28,19 @@
   var DATE_FORMAT_STORAGE_KEY = 'sd_sma_date_format';
   var STATE_ENDPOINT = '/api/i18n/state';
 
+  var LANGUAGE_PRESETS = [
+    { lang: 'zh-CN', local_name: '简体中文', en_name: 'Simplified Chinese' },
+    { lang: 'en', local_name: 'English', en_name: 'English' },
+    { lang: 'ja', local_name: '日本語', en_name: 'Japanese' },
+    { lang: 'ko', local_name: '한국어', en_name: 'Korean' },
+    { lang: 'de', local_name: 'Deutsch', en_name: 'German' },
+    { lang: 'fr', local_name: 'Français', en_name: 'French' },
+    { lang: 'es', local_name: 'Español', en_name: 'Spanish' },
+    { lang: 'pt', local_name: 'Português', en_name: 'Portuguese' },
+    { lang: 'ru', local_name: 'Русский', en_name: 'Russian' },
+    { lang: 'it', local_name: 'Italiano', en_name: 'Italian' },
+  ];
+
   var DATE_FORMATS_BY_LANG = {
     'zh-CN': 'YYYY/MM/DD',
     en: 'MM/DD/YYYY',
@@ -493,6 +506,44 @@
     return datePart + ' ' + timePart;
   }
 
+  function pickColumnLabel(meta, langCode) {
+    if (!meta || typeof meta !== 'object') return '';
+    var norm = normalizeLang(langCode);
+    var labels = meta.labels && typeof meta.labels === 'object' ? meta.labels : null;
+    if (labels) {
+      if (typeof labels[norm] === 'string' && labels[norm].trim()) {
+        return labels[norm].trim();
+      }
+      for (var k in labels) {
+        if (Object.prototype.hasOwnProperty.call(labels, k) && normalizeLang(k) === norm) {
+          if (typeof labels[k] === 'string' && labels[k].trim()) {
+            return labels[k].trim();
+          }
+        }
+      }
+    }
+    if (norm === 'zh-CN' && typeof meta.label_zh === 'string' && meta.label_zh.trim()) {
+      return meta.label_zh.trim();
+    }
+    if (norm === 'en' && typeof meta.label_en === 'string' && meta.label_en.trim()) {
+      return meta.label_en.trim();
+    }
+    return '';
+  }
+
+  /** 按当前语言解析列显示名: labels[lang] -> labels[ui_lang] -> en -> zh-CN -> 字段名 */
+  function resolveColumnLabel(meta, fallbackName, langOverride) {
+    var fallback = (meta && meta.name) || fallbackName || '';
+    var targetLang = langOverride ? normalizeLang(langOverride) : currentLang;
+    var uiLang = langOverride ? resolveUiLang(targetLang) : currentUiLang;
+    var order = [targetLang, uiLang, 'en', 'zh-CN'];
+    for (var i = 0; i < order.length; i++) {
+      var picked = pickColumnLabel(meta, order[i]);
+      if (picked) return picked;
+    }
+    return fallback;
+  }
+
   function getState() {
     return {
       lang: currentLang,
@@ -519,12 +570,15 @@
     getState: getState,
     formatDate: formatDate,
     formatDateTime: formatDateTime,
+    normalizeLang: normalizeLang,
+    resolveColumnLabel: resolveColumnLabel,
     onChange: onChange,
     syncFromServer: syncFromServer,
     applyServerState: applyServerState,
     startPolling: startPolling,
     stopPolling: stopPolling,
     langs: INSTALLED_LANGS,
+    presets: LANGUAGE_PRESETS,
   };
 
   function bootstrap() {

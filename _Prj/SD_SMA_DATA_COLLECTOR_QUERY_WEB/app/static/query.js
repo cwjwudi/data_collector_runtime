@@ -135,7 +135,6 @@ function saveQueryPageState() {
     group: document.getElementById('group').value || '',
     table: document.getElementById('tableName').value || '',
     viewName: document.getElementById('viewName').value || '',
-    labelLang: document.getElementById('labelLang').value || 'zh',
     pageSize: document.getElementById('pageSize').value || '10',
     pageSizeOverridden,
     startTime: document.getElementById('startTime').value || '',
@@ -470,12 +469,11 @@ async function runLastQueryAtPage(page) {
   saveQueryPageState();
 }
 
-function resolveHeader(displayMeta, lang) {
-  const zh = displayMeta.label_zh || displayMeta.name;
-  const en = displayMeta.label_en || displayMeta.name;
-  if (lang === 'en') return en;
-  if (lang === 'both') return `${zh} (${en})`;
-  return zh;
+function resolveHeader(displayMeta, fallbackName) {
+  if (window.SdI18n && typeof window.SdI18n.resolveColumnLabel === 'function') {
+    return window.SdI18n.resolveColumnLabel(displayMeta, fallbackName);
+  }
+  return displayMeta.label_zh || displayMeta.label_en || displayMeta.name || fallbackName || '';
 }
 
 const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
@@ -492,7 +490,6 @@ function formatCellValue(value) {
 function renderTable(columns, displayColumns, rows) {
   const table = document.getElementById('resultTable');
   table.innerHTML = '';
-  const lang = document.getElementById('labelLang').value || 'zh';
   const displayMap = {};
   for (const item of displayColumns || []) {
     if (item && item.name) displayMap[item.name] = item;
@@ -503,7 +500,7 @@ function renderTable(columns, displayColumns, rows) {
   for (const c of columns) {
     const th = document.createElement('th');
     const meta = displayMap[c] || { name: c, label_en: c, label_zh: c };
-    th.textContent = resolveHeader(meta, lang);
+    th.textContent = resolveHeader(meta, c);
     trh.appendChild(th);
   }
   thead.appendChild(trh);
@@ -543,7 +540,6 @@ async function restoreQueryPageState() {
   const saved = loadSavedQueryPageState();
   if (!saved) return;
 
-  if (saved.labelLang) document.getElementById('labelLang').value = saved.labelLang;
   pageSizeOverridden = Boolean(saved.pageSizeOverridden);
   if (saved.pageSize) document.getElementById('pageSize').value = saved.pageSize;
   if (saved.startTime) document.getElementById('startTime').value = saved.startTime;
@@ -608,7 +604,6 @@ document.getElementById('queryCondition').addEventListener('change', () => {
   loadConditionValues().then(saveQueryPageState).catch(err => showQueryError(err.message));
 });
 document.addEventListener("change", event => { if (event.target.id === "queryConditionValue") saveQueryPageState(); });
-document.getElementById('labelLang').addEventListener('change', saveQueryPageState);
 document.getElementById('pageSize').addEventListener('change', () => {
   pageSizeOverridden = true;
   saveQueryPageState();

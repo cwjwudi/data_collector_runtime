@@ -25,6 +25,52 @@ from sd_sma_common.password_store import (
     resolve_password,
 )
 from sd_sma_common.database_settings import database_credentials_from_env, without_database_credentials, effective_database_settings
+from sd_sma_common.language_manager import normalize_lang_code
+
+
+def normalize_column_label_entry(name: str, item: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Normalize a column's multilingual labels while staying compatible with label_en/label_zh."""
+    raw = item if isinstance(item, dict) else {}
+    raw_labels = raw.get("labels")
+    labels: dict[str, str] = {}
+    if isinstance(raw_labels, dict):
+        for raw_lang, raw_val in raw_labels.items():
+            lang_key = normalize_lang_code(str(raw_lang)) or str(raw_lang).strip()
+            text = str(raw_val or "").strip()
+            if lang_key and text:
+                labels[lang_key] = text
+
+    raw_en = str(raw.get("label_en") or "").strip()
+    raw_zh = str(raw.get("label_zh") or "").strip()
+    label_en = labels.get("en") or raw_en or name
+    label_zh = labels.get("zh-CN") or raw_zh or name
+    labels["zh-CN"] = label_zh
+    labels["en"] = label_en
+
+    return {
+        "label_en": label_en,
+        "label_zh": label_zh,
+        "labels": labels,
+    }
+
+
+def build_display_columns(
+    columns: list[str],
+    column_labels: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    label_map = column_labels if isinstance(column_labels, dict) else {}
+    result: list[dict[str, Any]] = []
+    for name in columns:
+        entry = normalize_column_label_entry(name, label_map.get(name))
+        result.append(
+            {
+                "name": name,
+                "label_en": entry["label_en"],
+                "label_zh": entry["label_zh"],
+                "labels": dict(entry["labels"]),
+            }
+        )
+    return result
 
 
 class UnifiedConfigStore:
@@ -1136,20 +1182,17 @@ class ConfigManager:
         self._write_query_view_config(config)
 
     @staticmethod
-    def _normalize_column_defs(column_defs: list[Any]) -> tuple[list[str], dict[str, dict[str, str]]]:
+    def _normalize_column_defs(column_defs: list[Any]) -> tuple[list[str], dict[str, dict[str, Any]]]:
         names: list[str] = []
-        labels: dict[str, dict[str, str]] = {}
+        labels: dict[str, dict[str, Any]] = {}
         for item in column_defs:
             if isinstance(item, str):
                 names.append(item)
-                labels[item] = {"label_en": item, "label_zh": item}
+                labels[item] = normalize_column_label_entry(item)
             elif isinstance(item, dict) and item.get("name"):
                 name = str(item["name"])
                 names.append(name)
-                labels[name] = {
-                    "label_en": str(item.get("label_en", name)),
-                    "label_zh": str(item.get("label_zh", name)),
-                }
+                labels[name] = normalize_column_label_entry(name, item)
         return names, labels
 
     def resolve_query_view(self, view_name: str, table: str | None = None, group: str | None = None) -> dict[str, Any]:
@@ -1248,23 +1291,13 @@ class ConfigManager:
 
     def get_query_table_config(self, view_name: str, table: str) -> dict[str, Any]:
         resolved = self.resolve_query_view(view_name, table)
-        columns = []
-        for name in resolved["columns"]:
-            labels = resolved["column_labels"].get(name, {"label_en": name, "label_zh": name})
-            columns.append(
-                {
-                    "name": name,
-                    "label_en": labels.get("label_en", name),
-                    "label_zh": labels.get("label_zh", name),
-                }
-            )
         return {
             "view_name": view_name,
             "table": table,
             "sort_by": resolved["sort_by"],
             "sort_dir": resolved["sort_dir"],
             "page_size": resolved["page_size"],
-            "columns": columns,
+            "columns": build_display_columns(resolved["columns"], resolved["column_labels"]),
         }
 
     def update_query_table_config(
@@ -1287,7 +1320,7 @@ class ConfigManager:
         if not isinstance(per_table, dict):
             raise ValueError("per_table config must be an object")
 
-        normalized_columns: list[dict[str, str]] = []
+        normalized_columns: list[dict[str, Any]] = []
         seen: set[str] = set()
         for col in columns:
             if not isinstance(col, dict):
@@ -1296,11 +1329,13 @@ class ConfigManager:
             if not name or name in seen:
                 continue
             seen.add(name)
+            entry = normalize_column_label_entry(name, col)
             normalized_columns.append(
                 {
                     "name": name,
-                    "label_en": str(col.get("label_en", name)),
-                    "label_zh": str(col.get("label_zh", name)),
+                    "label_en": entry["label_en"],
+                    "label_zh": entry["label_zh"],
+                    "labels": entry["labels"],
                 }
             )
 
@@ -1316,16 +1351,6 @@ class ConfigManager:
 
     def get_query_group_config(self, view_name: str, group: str, baseline_table: str) -> dict[str, Any]:
         resolved = self.resolve_query_view(view_name=view_name, table=baseline_table, group=group)
-        columns = []
-        for name in resolved["columns"]:
-            labels = resolved["column_labels"].get(name, {"label_en": name, "label_zh": name})
-            columns.append(
-                {
-                    "name": name,
-                    "label_en": labels.get("label_en", name),
-                    "label_zh": labels.get("label_zh", name),
-                }
-            )
         return {
             "view_name": view_name,
             "group": group,
@@ -1335,7 +1360,7 @@ class ConfigManager:
             "sort_by": resolved["sort_by"],
             "sort_dir": resolved["sort_dir"],
             "page_size": resolved["page_size"],
-            "columns": columns,
+            "columns": build_display_columns(resolved["columns"], resolved["column_labels"]),
         }
 
     def update_query_group_config(
@@ -1361,7 +1386,7 @@ class ConfigManager:
         if not isinstance(per_group, dict):
             raise ValueError("per_group config must be an object")
 
-        normalized_columns: list[dict[str, str]] = []
+        normalized_columns: list[dict[str, Any]] = []
         seen: set[str] = set()
         for col in columns:
             if not isinstance(col, dict):
@@ -1370,11 +1395,13 @@ class ConfigManager:
             if not name or name in seen:
                 continue
             seen.add(name)
+            entry = normalize_column_label_entry(name, col)
             normalized_columns.append(
                 {
                     "name": name,
-                    "label_en": str(col.get("label_en", name)),
-                    "label_zh": str(col.get("label_zh", name)),
+                    "label_en": entry["label_en"],
+                    "label_zh": entry["label_zh"],
+                    "labels": entry["labels"],
                 }
             )
 

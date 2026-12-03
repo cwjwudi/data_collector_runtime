@@ -2,6 +2,9 @@ let queryViews = {};
 let availableColumns = [];
 let orderedColumns = [];
 let columnLabels = {};
+const BASE_LABEL_LANGS = ['zh-CN', 'en'];
+let activeLabelLangs = [...BASE_LABEL_LANGS];
+let lastPluginOpcuaColumns = [];
 let currentSchema = null;
 let pluginConfigData = { modules: {} };
 let pluginOpcuaWritebackDraft = { cursor: '', columns: {} };
@@ -509,6 +512,7 @@ function saveConfigPageState() {
     pageSize: document.getElementById('tablePageSize').value || '50',
     orderedColumns,
     columnLabels,
+    activeLabelLangs,
     pluginModule: document.getElementById('pluginModule').value || '',
     pluginPageIndex: document.getElementById('pluginPageIndex').value || '1',
     configProfile: document.getElementById('configProfileSelect').value || currentConfigProfile || '',
@@ -1032,6 +1036,7 @@ async function reloadActiveConfigData(message) {
   availableColumns = [];
   orderedColumns = [];
   columnLabels = {};
+  activeLabelLangs = [...BASE_LABEL_LANGS];
   currentSchema = null;
   pluginConfigData = { modules: {} };
   currentProfile = null;
@@ -1169,6 +1174,7 @@ function clearGroupConfigEditor() {
   availableColumns = [];
   orderedColumns = [];
   columnLabels = {};
+  activeLabelLangs = [...BASE_LABEL_LANGS];
   document.getElementById('editTableName').innerHTML = '';
   document.getElementById('availableColumns').innerHTML = '';
   document.getElementById('tableTimeField').innerHTML = '';
@@ -1388,20 +1394,199 @@ function renderOrderedColumns() {
   saveConfigPageState();
 }
 
+function getLanguagePresets() {
+  return Array.isArray(window.SdI18n?.presets)
+    ? window.SdI18n.presets
+    : [
+        { lang: 'zh-CN', local_name: '简体中文', en_name: 'Simplified Chinese' },
+        { lang: 'en', local_name: 'English', en_name: 'English' },
+      ];
+}
+
+function normalizeLabelLangCode(lang) {
+  if (window.SdI18n && typeof window.SdI18n.normalizeLang === 'function') {
+    return window.SdI18n.normalizeLang(lang);
+  }
+  return String(lang || '').trim();
+}
+
+function formatLanguageHeader(lang) {
+  const norm = normalizeLabelLangCode(lang);
+  const preset = getLanguagePresets().find(item => item.lang === norm);
+  if (!preset) return norm;
+  return `${preset.local_name} (${preset.lang})`;
+}
+
+function normalizeColumnLabelEntry(name, raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const labels = {};
+  if (src.labels && typeof src.labels === 'object') {
+    for (const [k, v] of Object.entries(src.labels)) {
+      const code = normalizeLabelLangCode(k);
+      const text = String(v || '').trim();
+      if (code && text) labels[code] = text;
+    }
+  }
+  const labelZh = labels['zh-CN'] || String(src.label_zh || '').trim() || name;
+  const labelEn = labels.en || String(src.label_en || '').trim() || name;
+  labels['zh-CN'] = labelZh;
+  labels.en = labelEn;
+  return {
+    label_en: labelEn,
+    label_zh: labelZh,
+    labels,
+  };
+}
+
+function deriveActiveLabelLangs(labelsByColumn, preferredLangs) {
+  const extraSet = new Set();
+  if (Array.isArray(preferredLangs)) {
+    for (const lang of preferredLangs) {
+      const norm = normalizeLabelLangCode(lang);
+      if (norm && !BASE_LABEL_LANGS.includes(norm)) extraSet.add(norm);
+    }
+  }
+  if (labelsByColumn && typeof labelsByColumn === 'object') {
+    for (const entry of Object.values(labelsByColumn)) {
+      const map = entry?.labels && typeof entry.labels === 'object' ? entry.labels : {};
+      for (const [k, v] of Object.entries(map)) {
+        const norm = normalizeLabelLangCode(k);
+        if (norm && !BASE_LABEL_LANGS.includes(norm) && String(v || '').trim()) {
+          extraSet.add(norm);
+        }
+      }
+    }
+  }
+  const presetOrder = getLanguagePresets().map(p => p.lang);
+  const sortedExtras = Array.from(extraSet).sort((a, b) => {
+    const ia = presetOrder.indexOf(a);
+    const ib = presetOrder.indexOf(b);
+    if (ia >= 0 && ib >= 0) return ia - ib;
+    if (ia >= 0) return -1;
+    if (ib >= 0) return 1;
+    return a.localeCompare(b);
+  });
+  return [...BASE_LABEL_LANGS, ...sortedExtras];
+}
+
+function renderAddLabelLangControls() {
+  const select = document.getElementById('addLabelLangSelect');
+  const button = document.getElementById('btnAddLabelLang');
+  if (!select || !button) return;
+  const currentValue = select.value;
+  select.innerHTML = '';
+  const available = getLanguagePresets().filter(p => !activeLabelLangs.includes(p.lang));
+  if (available.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = SdI18n.t('query.config.groups.allLangsAdded');
+    select.appendChild(opt);
+    select.disabled = true;
+    button.disabled = true;
+    return;
+  }
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = SdI18n.t('query.config.groups.addLabelLangPlaceholder');
+  select.appendChild(placeholder);
+  for (const preset of available) {
+    const opt = document.createElement('option');
+    opt.value = preset.lang;
+    opt.textContent = `${preset.local_name} (${preset.lang})`;
+    select.appendChild(opt);
+  }
+  if (currentValue && available.some(p => p.lang === currentValue)) {
+    select.value = currentValue;
+  }
+  select.disabled = false;
+  button.disabled = false;
+}
+
+function addLabelLanguageColumn() {
+  const select = document.getElementById('addLabelLangSelect');
+  if (!select) return;
+  const lang = normalizeLabelLangCode(select.value);
+  if (!lang || activeLabelLangs.includes(lang)) return;
+  syncLabelInputsToState();
+  activeLabelLangs.push(lang);
+  select.value = '';
+  renderLabelTable();
+  saveConfigPageState();
+}
+
+function removeLabelLanguageColumn(lang) {
+  const norm = normalizeLabelLangCode(lang);
+  if (!norm || BASE_LABEL_LANGS.includes(norm)) return;
+  syncLabelInputsToState();
+  activeLabelLangs = activeLabelLangs.filter(item => item !== norm);
+  for (const name of Object.keys(columnLabels)) {
+    if (columnLabels[name]?.labels) {
+      delete columnLabels[name].labels[norm];
+    }
+  }
+  renderLabelTable();
+  saveConfigPageState();
+}
+
 function renderLabelTable() {
+  renderAddLabelLangControls();
   const table = document.getElementById('columnLabelTable');
   table.innerHTML = '';
+  const currentGlobalLang = window.SdI18n ? window.SdI18n.getLang() : 'zh-CN';
   const thead = document.createElement('thead');
-  thead.innerHTML = `<tr><th>${SdI18n.t('query.config.js.colFieldName')}</th><th>English</th><th>${SdI18n.t('query.lang.zh')}</th></tr>`;
+  const headTr = document.createElement('tr');
+  const fieldTh = document.createElement('th');
+  fieldTh.textContent = SdI18n.t('query.config.js.colFieldName');
+  headTr.appendChild(fieldTh);
+  for (const lang of activeLabelLangs) {
+    const th = document.createElement('th');
+    const inner = document.createElement('span');
+    inner.className = 'label-lang-th-inner';
+    const textSpan = document.createElement('span');
+    textSpan.textContent = formatLanguageHeader(lang);
+    inner.appendChild(textSpan);
+    if (lang === currentGlobalLang) {
+      const badge = document.createElement('span');
+      badge.className = 'label-lang-active-badge';
+      badge.textContent = SdI18n.t('query.config.groups.langActiveTag');
+      inner.appendChild(badge);
+    }
+    if (!BASE_LABEL_LANGS.includes(lang)) {
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'label-lang-remove';
+      removeBtn.textContent = '×';
+      removeBtn.title = SdI18n.t('query.config.groups.removeLabelLangTitle');
+      removeBtn.setAttribute('aria-label', SdI18n.t('query.config.groups.removeLabelLangTitle'));
+      removeBtn.addEventListener('click', () => removeLabelLanguageColumn(lang));
+      inner.appendChild(removeBtn);
+    }
+    th.appendChild(inner);
+    headTr.appendChild(th);
+  }
+  thead.appendChild(headTr);
   table.appendChild(thead);
+
   const tbody = document.createElement('tbody');
   for (const name of orderedColumns) {
-    const labels = columnLabels[name] || { label_en: name, label_zh: name };
+    const entry = normalizeColumnLabelEntry(name, columnLabels[name]);
+    columnLabels[name] = entry;
     const tr = document.createElement('tr');
-    tr.innerHTML =
-      `<td>${name}</td>` +
-      `<td><input data-col="${name}" data-type="en" value="${labels.label_en || name}" /></td>` +
-      `<td><input data-col="${name}" data-type="zh" value="${labels.label_zh || name}" /></td>`;
+    const nameTd = document.createElement('td');
+    nameTd.textContent = name;
+    tr.appendChild(nameTd);
+    for (const lang of activeLabelLangs) {
+      const td = document.createElement('td');
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.setAttribute('data-col', name);
+      input.setAttribute('data-lang', lang);
+      const isBase = BASE_LABEL_LANGS.includes(lang);
+      input.value = isBase ? (entry.labels[lang] || name) : (entry.labels[lang] || '');
+      input.placeholder = name;
+      td.appendChild(input);
+      tr.appendChild(td);
+    }
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
@@ -1411,12 +1596,23 @@ function syncLabelInputsToState() {
   const inputs = document.querySelectorAll('#columnLabelTable input[data-col]');
   for (const input of inputs) {
     const name = input.getAttribute('data-col');
-    const type = input.getAttribute('data-type');
-    if (!columnLabels[name]) {
-      columnLabels[name] = { label_en: name, label_zh: name };
+    const lang = normalizeLabelLangCode(input.getAttribute('data-lang'));
+    if (!name || !lang) continue;
+    columnLabels[name] = normalizeColumnLabelEntry(name, columnLabels[name]);
+    const val = String(input.value || '').trim();
+    if (lang === 'zh-CN') {
+      const nextZh = val || name;
+      columnLabels[name].label_zh = nextZh;
+      columnLabels[name].labels['zh-CN'] = nextZh;
+    } else if (lang === 'en') {
+      const nextEn = val || name;
+      columnLabels[name].label_en = nextEn;
+      columnLabels[name].labels.en = nextEn;
+    } else if (val) {
+      columnLabels[name].labels[lang] = val;
+    } else {
+      delete columnLabels[name].labels[lang];
     }
-    if (type === 'en') columnLabels[name].label_en = input.value || name;
-    if (type === 'zh') columnLabels[name].label_zh = input.value || name;
   }
   saveConfigPageState();
 }
@@ -1430,11 +1626,15 @@ function applyGroupEditorToProfile() {
   const view = ensureProfileView(viewName);
   const previous = view.per_group[loadedGroup];
   const nextGroup = {
-    columns: orderedColumns.map(name => ({
-      name,
-      label_en: (columnLabels[name] || {}).label_en || name,
-      label_zh: (columnLabels[name] || {}).label_zh || name,
-    })),
+    columns: orderedColumns.map(name => {
+      const entry = normalizeColumnLabelEntry(name, columnLabels[name]);
+      return {
+        name,
+        label_en: entry.label_en,
+        label_zh: entry.label_zh,
+        labels: { ...entry.labels },
+      };
+    }),
     time_field: document.getElementById('tableTimeField').value || 'collection_time',
     batch_field: preservedBatchField || '',
     sort_by: document.getElementById('tableSortBy').value || 'collection_time',
@@ -1471,11 +1671,9 @@ async function loadTableConfig() {
   orderedColumns = (cfg.columns || []).map(x => x.name);
   columnLabels = {};
   for (const c of cfg.columns || []) {
-    columnLabels[c.name] = {
-      label_en: c.label_en || c.name,
-      label_zh: c.label_zh || c.name,
-    };
+    columnLabels[c.name] = normalizeColumnLabelEntry(c.name, c);
   }
+  activeLabelLangs = deriveActiveLabelLangs(columnLabels);
 
   preservedBatchField = cfg.batch_field || '';
   populateFieldSelectors(availableColumns, cfg.time_field, cfg.sort_by);
@@ -1503,7 +1701,7 @@ function addColumns() {
   for (const c of selected) {
     if (!orderedColumns.includes(c)) {
       orderedColumns.push(c);
-      if (!columnLabels[c]) columnLabels[c] = { label_en: c, label_zh: c };
+      if (!columnLabels[c]) columnLabels[c] = normalizeColumnLabelEntry(c);
     }
   }
   renderOrderedColumns();
@@ -1584,6 +1782,7 @@ async function deleteGroupConfig() {
   await showQueryConditionsForGroup(group);
   orderedColumns = [];
   columnLabels = {};
+  activeLabelLangs = [...BASE_LABEL_LANGS];
   renderOrderedColumns();
   document.getElementById('columnEditorHint').textContent =
     hadGroup || hadBaseline
@@ -1632,8 +1831,13 @@ async function restoreConfigPageState() {
         orderedColumns = saved.orderedColumns.filter(c => availableColumns.includes(c));
       }
       if (saved.columnLabels && typeof saved.columnLabels === 'object') {
-        columnLabels = saved.columnLabels;
+        const normalized = {};
+        for (const [k, v] of Object.entries(saved.columnLabels)) {
+          normalized[k] = normalizeColumnLabelEntry(k, v);
+        }
+        columnLabels = normalized;
       }
+      activeLabelLangs = deriveActiveLabelLangs(columnLabels, saved.activeLabelLangs);
       renderOrderedColumns();
     }
   }
@@ -1744,6 +1948,7 @@ document.getElementById('appOpcuaPassword').addEventListener('input', event => {
 });
 document.getElementById('btnAddColumns').addEventListener('click', addColumns);
 document.getElementById('btnRemoveColumns').addEventListener('click', removeColumns);
+document.getElementById('btnAddLabelLang')?.addEventListener('click', addLabelLanguageColumn);
 document.getElementById('btnMoveUp').addEventListener('click', () => moveSelected(true));
 document.getElementById('btnMoveDown').addEventListener('click', () => moveSelected(false));
 document.getElementById('btnAddQueryCondition').addEventListener('click', () => {
@@ -2179,6 +2384,7 @@ function buildOpcuaWritebackPreview(writebackCfg) {
 }
 
 function renderPluginOpcuaColumnTable(columns, writebackCfg) {
+  lastPluginOpcuaColumns = Array.isArray(columns) ? columns : [];
   const table = document.getElementById('pluginOpcuaColumnTable');
   table.innerHTML = '';
   const boundColumns = writebackCfg?.columns && typeof writebackCfg.columns === 'object' ? writebackCfg.columns : {};
@@ -2186,9 +2392,11 @@ function renderPluginOpcuaColumnTable(columns, writebackCfg) {
   thead.innerHTML = `<tr><th>${SdI18n.t('query.config.js.colWriteback')}</th><th>${SdI18n.t('query.config.js.colFieldName')}</th><th>${SdI18n.t('query.config.js.colDisplayName')}</th><th>OPC NodeId</th></tr>`;
   table.appendChild(thead);
   const tbody = document.createElement('tbody');
-  for (const col of columns) {
+  for (const col of lastPluginOpcuaColumns) {
     const name = col.name;
-    const labelZh = col.label_zh || col.label_en || name;
+    const displayLabel = window.SdI18n
+      ? window.SdI18n.resolveColumnLabel(col, name)
+      : (col.label_zh || col.label_en || name);
     const enabled = Object.prototype.hasOwnProperty.call(boundColumns, name);
     const nodeId = enabled ? boundColumns[name] : '';
     const tr = document.createElement('tr');
@@ -2196,7 +2404,7 @@ function renderPluginOpcuaColumnTable(columns, writebackCfg) {
     tr.innerHTML =
       `<td><input type="checkbox" class="opcua-col-enabled"${enabled ? ' checked' : ''} /></td>` +
       `<td>${name}</td>` +
-      `<td>${labelZh}</td>` +
+      `<td>${displayLabel}</td>` +
       `<td><input type="text" class="opcua-col-nodeid opcua-node-input field-wide" value="${escapeHtmlAttr(nodeId)}" placeholder="ns=6;s=::DataRev:..." /></td>`;
     tbody.appendChild(tr);
   }
@@ -2535,16 +2743,23 @@ function refreshConfigDynamicI18n() {
   }
   syncOpcuaNodesFromDom();
   renderOpcuaNodeList();
-  const colHeaderRow = document.querySelector('#columnLabelTable thead tr');
-  if (colHeaderRow && colHeaderRow.children.length >= 3) {
-    colHeaderRow.children[0].textContent = SdI18n.t('query.config.js.colFieldName');
-    colHeaderRow.children[2].textContent = SdI18n.t('query.lang.zh');
-  }
+  syncLabelInputsToState();
+  renderLabelTable();
   const pluginHeaderRow = document.querySelector('#pluginOpcuaColumnTable thead tr');
   if (pluginHeaderRow && pluginHeaderRow.children.length >= 3) {
     pluginHeaderRow.children[0].textContent = SdI18n.t('query.config.js.colWriteback');
     pluginHeaderRow.children[1].textContent = SdI18n.t('query.config.js.colFieldName');
     pluginHeaderRow.children[2].textContent = SdI18n.t('query.config.js.colDisplayName');
+  }
+  if (lastPluginOpcuaColumns.length) {
+    const colByName = new Map(lastPluginOpcuaColumns.map(col => [col.name, col]));
+    document.querySelectorAll('#pluginOpcuaColumnTable tbody tr[data-col]').forEach(tr => {
+      const colName = tr.getAttribute('data-col');
+      const col = colByName.get(colName);
+      if (col && tr.children.length >= 3) {
+        tr.children[2].textContent = SdI18n.resolveColumnLabel(col, colName);
+      }
+    });
   }
   if (queryConditionRows.length) {
     readConditionRowsFromDom();

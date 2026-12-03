@@ -736,3 +736,48 @@ input.opcua-node-input {
     font-size: 14px;
   }
 }
+
+.column-label-toolbar {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+}
+
+.column-label-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.label-lang-th-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.label-lang-active-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.label-lang-remove {
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  background: #fff;
+  color: #6b7280;
+  padding: 0 5px;
+  line-height: 18px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.label-lang-remove:hover {
+  border-color: #ef4444;
+  color: #dc2626;
+  background: #fef2f2;
+}

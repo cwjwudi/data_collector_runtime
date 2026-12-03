@@ -32,7 +32,7 @@ ALL_STATIC_DIRS = [
 ]
 
 BASE_CSS_VERSION = "20261105_02"
-I18N_ASSET_VERSION = "20261202_01"
+I18N_ASSET_VERSION = "20261203_01"
 ALLOW_EMPTY_EN_KEYS = {"query.page.suffix"}
 PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_]+)\}")
 
@@ -57,9 +57,14 @@ def check_engine() -> None:
         "function syncFromServer(",
         "function startPolling(",
         "function applyServerState(",
+        "function resolveColumnLabel(",
     ):
         assert fn in i18n, f"i18n.js 缺少 {fn}"
     assert "DICT_WINDOW_KEY + dictKeyFor(" in i18n, "i18n.js 字典名须经 dictKeyFor 查找"
+    from sd_sma_common.language_manager import LANGUAGE_PRESETS
+
+    for preset in LANGUAGE_PRESETS:
+        assert f"lang: '{preset.lang}'" in i18n, f"i18n.js 缺少语言预设 {preset.lang}"
     base = (WEB_DIR / "base.css").read_text(encoding="utf-8")
     for sel in (".page-nav", ".layout", ".panel", ".row", "button", ".muted", ".hint", ":root"):
         assert sel in base, f"base.css 缺少公共选择器 {sel}"
