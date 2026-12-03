@@ -16,7 +16,6 @@
     { "package": "sqlalchemy", "import": "sqlalchemy" },
     { "package": "pymysql", "import": "pymysql" },
     { "package": "python-multipart", "import": "multipart" },
-    { "package": "opcua", "import": "opcua" },
     { "package": "asyncua", "import": "asyncua" },
     { "package": "psutil>=5.9,<8", "import": "psutil" },
     { "package": "cryptography", "import": "cryptography" }

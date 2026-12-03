@@ -514,7 +514,7 @@ if (-not $SkipVenv) {
     Write-Host "[venv] import check"
     & $VenvPython -c @"
 import importlib.util
-mods = ['fastapi', 'uvicorn', 'pydantic', 'sqlalchemy', 'pymysql', 'multipart', 'opcua', 'asyncua', 'psutil', 'cryptography']
+mods = ['fastapi', 'uvicorn', 'pydantic', 'sqlalchemy', 'pymysql', 'multipart', 'asyncua', 'psutil', 'cryptography']
 missing = [m for m in mods if importlib.util.find_spec(m) is None]
 if missing:
     raise SystemExit('missing imports: ' + ', '.join(missing))

@@ -270,7 +270,9 @@ New-Item -ItemType Directory -Force -Path $NuitkaOutput | Out-Null
     --python-flag=no_docstrings `
     --include-package=psutil `
     --include-package=sqlite3 `
-    --include-package=asyncua `
+    --include-module=asyncua `
+    --include-distribution-metadata=asyncua `
+    --nofollow-import-to=asyncua.server.standard_address_space `
     --company-name=SmartData `
     --product-name="SD SMA Runtime" `
     --file-description="SD SMA Unified Launcher" `
