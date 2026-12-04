@@ -158,7 +158,7 @@ def check_launcher_language_api() -> None:
         updated = client.put("/api/launcher/language", json={"mode": "manual", "manual_lang": "en"})
         assert updated.status_code == 200
         assert updated.json()["state"]["lang"] == "en"
-        assert updated.json()["state"]["date_format"] == "MM/DD/YYYY"
+        assert updated.json()["state"]["date_format"] == "YYYY/MM/DD"
         assert client.get("/api/i18n/state").json()["lang"] == "en"
 
         # Browse address space
@@ -180,7 +180,7 @@ def check_launcher_language_api() -> None:
             json={"endpoint_ref": "arsim_cp1586", "node_id": "ns=6;s=::AsGlobalPV:gDataSQLOperate.Language"},
         )
         assert probe.status_code == 200
-        assert probe.json()["resolved_lang"] == "en" and probe.json()["date_format"] == "MM/DD/YYYY"
+        assert probe.json()["resolved_lang"] == "en" and probe.json()["date_format"] == "YYYY/MM/DD"
 
         # Switch to opcua mode with reserved language 4 (de)
         fake_state["lang_value"] = 4
@@ -198,9 +198,9 @@ def check_launcher_language_api() -> None:
         )
         assert opcua_saved.status_code == 200
         st = opcua_saved.json()["state"]
-        assert st["lang"] == "de" and st["ui_lang"] == "en" and st["date_format"] == "DD/MM/YYYY"
+        assert st["lang"] == "de" and st["ui_lang"] == "en" and st["date_format"] == "YYYY/MM/DD"
         pub2 = client.get("/api/i18n/state").json()
-        assert pub2["lang"] == "de" and pub2["ui_lang"] == "en" and pub2["date_format"] == "DD/MM/YYYY"
+        assert pub2["lang"] == "de" and pub2["ui_lang"] == "en" and pub2["date_format"] == "YYYY/MM/DD"
 
 
 def main() -> int:

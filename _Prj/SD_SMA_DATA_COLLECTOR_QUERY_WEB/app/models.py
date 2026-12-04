@@ -97,7 +97,8 @@ class QueryBatchSourceUpdateRequest(BaseModel):
 
 
 class QueryConditionConfig(BaseModel):
-    name: str
+    name: str = ""
+    labels: dict[str, str] = Field(default_factory=dict)
     source_table: str = ""
     source_field: str = ""
     bind_field: str

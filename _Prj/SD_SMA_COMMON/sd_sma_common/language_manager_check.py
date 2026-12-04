@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -69,15 +70,15 @@ def check_parser() -> None:
     # integers 0..9
     expected_formats = {
         0: ("zh-CN", "zh-CN", "YYYY/MM/DD"),
-        1: ("en", "en", "MM/DD/YYYY"),
+        1: ("en", "en", "YYYY/MM/DD"),
         2: ("ja", "en", "YYYY/MM/DD"),
         3: ("ko", "en", "YYYY/MM/DD"),
-        4: ("de", "en", "DD/MM/YYYY"),
-        5: ("fr", "en", "DD/MM/YYYY"),
-        6: ("es", "en", "DD/MM/YYYY"),
-        7: ("pt", "en", "DD/MM/YYYY"),
-        8: ("ru", "en", "DD/MM/YYYY"),
-        9: ("it", "en", "DD/MM/YYYY"),
+        4: ("de", "en", "YYYY/MM/DD"),
+        5: ("fr", "en", "YYYY/MM/DD"),
+        6: ("es", "en", "YYYY/MM/DD"),
+        7: ("pt", "en", "YYYY/MM/DD"),
+        8: ("ru", "en", "YYYY/MM/DD"),
+        9: ("it", "en", "YYYY/MM/DD"),
     }
     for code, (lang, ui_lang, fmt) in expected_formats.items():
         res = parse_opcua_language_value(code)
@@ -137,7 +138,13 @@ def check_stores_and_routes() -> None:
         assert saved["manual_lang"] == "en"
         # fallback read from config before state file exists
         from_cfg = state_store.read(cfg_store)
-        assert from_cfg["lang"] == "en" and from_cfg["date_format"] == "MM/DD/YYYY"
+        assert from_cfg["lang"] == "en" and from_cfg["date_format"] == "YYYY/MM/DD"
+
+        # legacy state file with MM/DD/YYYY should normalize to YYYY/MM/DD on read
+        state_store.path.parent.mkdir(parents=True, exist_ok=True)
+        state_store.path.write_text(json.dumps(dict(from_cfg, date_format="MM/DD/YYYY")), encoding="utf-8")
+        assert state_store.read(cfg_store)["date_format"] == "YYYY/MM/DD"
+        state_store.path.unlink()
 
         # write + revision increment + only_if_changed dedup
         w1 = state_store.write(from_cfg)
@@ -180,7 +187,7 @@ async def _run_watcher_checks() -> None:
         # Manual mode
         cfg_store.save({"mode": "manual", "manual_lang": "en"})
         s_manual = await watcher.sync_once_async()
-        assert s_manual["mode"] == "manual" and s_manual["lang"] == "en" and s_manual["date_format"] == "MM/DD/YYYY"
+        assert s_manual["mode"] == "manual" and s_manual["lang"] == "en" and s_manual["date_format"] == "YYYY/MM/DD"
 
         # OPC UA mode: read 1 -> en
         cfg_store.save({
@@ -194,17 +201,17 @@ async def _run_watcher_checks() -> None:
         })
         s1 = await watcher.sync_once_async()
         assert s1["source"] == "opcua" and s1["opcua_connected"] is True
-        assert s1["lang"] == "en" and s1["ui_lang"] == "en" and s1["date_format"] == "MM/DD/YYYY"
+        assert s1["lang"] == "en" and s1["ui_lang"] == "en" and s1["date_format"] == "YYYY/MM/DD"
         rev_after_en = s1["revision"]
 
         # Same value should not bump revision
         s1_again = await watcher.sync_once_async()
         assert s1_again["revision"] == rev_after_en
 
-        # Reserved language 4 -> de + DD/MM/YYYY + ui_lang=en
+        # Reserved language 4 -> de + YYYY/MM/DD + ui_lang=en
         fake_state["values"]["ns=6;s=::AsGlobalPV:gDataSQLOperate.Language"] = 4
         s_de = await watcher.sync_once_async()
-        assert s_de["lang"] == "de" and s_de["ui_lang"] == "en" and s_de["date_format"] == "DD/MM/YYYY"
+        assert s_de["lang"] == "de" and s_de["ui_lang"] == "en" and s_de["date_format"] == "YYYY/MM/DD"
         assert s_de["revision"] == rev_after_en + 1
 
         # Invalid value 99 -> fallback zh-CN
@@ -225,7 +232,7 @@ async def _run_watcher_checks() -> None:
 
         # Probe helper
         probe = await watcher.probe_node_async("plc1", "ns=6;s=::AsGlobalPV:gDataSQLOperate.Language")
-        assert probe["ok"] is True and probe["resolved_lang"] == "en" and probe["date_format"] == "MM/DD/YYYY"
+        assert probe["ok"] is True and probe["resolved_lang"] == "en" and probe["date_format"] == "YYYY/MM/DD"
 
         await manager.close_all()
 

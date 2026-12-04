@@ -944,16 +944,31 @@ class ConfigManager:
     _DICT_CONDITION_SKIP = {"id", "collection_time", "created_at", "is_backfill"}
 
     @staticmethod
-    def normalize_query_conditions(raw: Any) -> list[dict[str, str]]:
-        """校验查询条件；包含文字查询不使用来源表及来源字段。"""
+    def _normalize_condition_labels(raw_labels: Any) -> dict[str, str]:
+        if not isinstance(raw_labels, dict):
+            return {}
+        labels: dict[str, str] = {}
+        for raw_lang, raw_val in raw_labels.items():
+            lang_key = normalize_lang_code(str(raw_lang)) or str(raw_lang).strip()
+            text = str(raw_val or "").strip()
+            if lang_key and text:
+                labels[lang_key] = text
+        return labels
+
+    @classmethod
+    def normalize_query_conditions(cls, raw: Any) -> list[dict[str, Any]]:
+        """校验查询条件；包含文字查询不使用来源表及来源字段。支持可选多语言 labels。"""
         if not isinstance(raw, list):
             raise ValueError("query_conditions must be a list")
-        normalized: list[dict[str, str]] = []
+        normalized: list[dict[str, Any]] = []
         seen: set[str] = set()
         for index, item in enumerate(raw):
             if not isinstance(item, dict):
                 raise ValueError(f"query_conditions[{index}] must be an object")
+            labels = cls._normalize_condition_labels(item.get("labels"))
             name = str(item.get("name") or "").strip()
+            if not name and labels:
+                name = labels.get("zh-CN") or labels.get("en") or next(iter(labels.values()))
             source_table = str(item.get("source_table") or "").strip()
             source_field = str(item.get("source_field") or "").strip()
             bind_field = str(item.get("bind_field") or "").strip()
@@ -969,15 +984,16 @@ class ConfigManager:
             if name in seen:
                 raise ValueError(f"query_conditions 名称重复: {name}")
             seen.add(name)
-            normalized.append(
-                {
-                    **({"method": method} if method == "contains" else {}),
-                    "name": name,
-                    "source_table": source_table,
-                    "source_field": source_field,
-                    "bind_field": bind_field,
-                }
-            )
+            entry: dict[str, Any] = {
+                **({"method": method} if method == "contains" else {}),
+                "name": name,
+                "source_table": source_table,
+                "source_field": source_field,
+                "bind_field": bind_field,
+            }
+            if labels:
+                entry["labels"] = labels
+            normalized.append(entry)
         return normalized
 
     @classmethod
@@ -1064,19 +1080,23 @@ class ConfigManager:
             source_table = table_by_lower.get(f"dict_{column}".lower())
             if not source_table:
                 continue
-            label = str((labels.get(column) or {}).get("label_zh") or "").strip() or column
+            col_meta = labels.get(column) if isinstance(labels.get(column), dict) else {}
+            label = str(col_meta.get("label_zh") or "").strip() or column
             name = label if label not in used_names else column
             if name in used_names:
                 continue
             used_names.add(name)
-            conditions.append(
-                {
-                    "name": name,
-                    "source_table": source_table,
-                    "source_field": "value",
-                    "bind_field": column,
-                }
-            )
+            cond_entry: dict[str, Any] = {
+                "name": name,
+                "source_table": source_table,
+                "source_field": "value",
+                "bind_field": column,
+            }
+            if isinstance(col_meta.get("labels"), dict) or str(col_meta.get("label_en") or "").strip():
+                normalized_col = normalize_column_label_entry(column, col_meta)
+                if normalized_col.get("labels"):
+                    cond_entry["labels"] = dict(normalized_col["labels"])
+            conditions.append(cond_entry)
         return conditions
 
     def resolve_query_conditions(

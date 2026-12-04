@@ -612,18 +612,45 @@ async function loadViews() {
   await ensureConditionSourceTables();
 }
 
+function normalizeConditionLabels(rawLabels, fallbackName) {
+  const labels = {};
+  if (rawLabels && typeof rawLabels === 'object') {
+    for (const [rawLang, rawVal] of Object.entries(rawLabels)) {
+      const lang = normalizeLabelLangCode(rawLang);
+      const text = String(rawVal || '').trim();
+      if (lang && text) labels[lang] = text;
+    }
+  }
+  const fallback = String(fallbackName || '').trim();
+  if (fallback && !labels['zh-CN'] && Object.keys(labels).length === 0) {
+    labels['zh-CN'] = fallback;
+  }
+  return labels;
+}
+
 function readConditionRowsFromDom() {
   const host = document.getElementById('queryConditionList');
   if (!host) return queryConditionRows;
   const rows = [];
   for (const wrap of host.querySelectorAll('[data-condition-index]')) {
-    rows.push({
+    const labels = {};
+    for (const input of wrap.querySelectorAll('input[data-cond-lang]')) {
+      const lang = normalizeLabelLangCode(input.dataset.condLang);
+      const val = String(input.value || '').trim();
+      if (lang && val) labels[lang] = val;
+    }
+    const name = labels['zh-CN'] || labels.en || Object.values(labels)[0] || '';
+    const row = {
       method: wrap.querySelector('[data-field="method"]').value,
-      name: wrap.querySelector('[data-field="name"]').value.trim(),
+      name,
       source_table: wrap.querySelector('[data-field="source_table"]').value || '',
       source_field: wrap.querySelector('[data-field="source_field"]').value || '',
       bind_field: wrap.querySelector('[data-field="bind_field"]').value || '',
-    });
+    };
+    if (Object.keys(labels).length > 0) {
+      row.labels = labels;
+    }
+    rows.push(row);
   }
   queryConditionRows = rows;
   return rows;
@@ -682,18 +709,14 @@ async function loadConditionSourceFields(tableName, fieldSelect, preferredField)
 function renderQueryConditionEditor() {
   const host = document.getElementById('queryConditionList');
   host.innerHTML = '';
+  const currentGlobalLang = window.SdI18n ? window.SdI18n.getLang() : 'zh-CN';
   queryConditionRows.forEach((row, index) => {
-    const wrap = document.createElement('div');
-    wrap.className = 'row';
-    wrap.dataset.conditionIndex = String(index);
+    const itemWrap = document.createElement('div');
+    itemWrap.className = 'condition-item';
+    itemWrap.dataset.conditionIndex = String(index);
 
-    const nameLabel = document.createElement('label');
-    nameLabel.textContent = SdI18n.t('query.config.js.nameLabel');
-    const nameInput = document.createElement('input');
-    nameInput.type = 'text';
-    nameInput.dataset.field = 'name';
-    nameInput.value = row.name || '';
-    nameInput.placeholder = SdI18n.t('query.config.js.condNamePlaceholder');
+    const configRow = document.createElement('div');
+    configRow.className = 'row';
 
     const methodLabel = document.createElement('label');
     methodLabel.textContent = SdI18n.t('query.condition.method');
@@ -742,6 +765,52 @@ function renderQueryConditionEditor() {
       renderQueryConditionEditor();
     });
 
+    const labelsRow = document.createElement('div');
+    labelsRow.className = 'row condition-labels-row';
+    const rowLabels = normalizeConditionLabels(row.labels, row.name);
+    const labelInputs = [];
+    for (const lang of activeLabelLangs) {
+      const langField = document.createElement('span');
+      langField.className = 'condition-lang-field';
+      const langLabel = document.createElement('label');
+      langLabel.textContent = `${SdI18n.t('query.config.js.nameLabel')} (${formatLanguageHeader(lang)})`;
+      if (lang === currentGlobalLang) {
+        const badge = document.createElement('span');
+        badge.className = 'label-lang-active-badge';
+        badge.textContent = SdI18n.t('query.config.groups.langActiveTag');
+        langLabel.appendChild(badge);
+      }
+      const langInput = document.createElement('input');
+      langInput.type = 'text';
+      langInput.dataset.condLang = lang;
+      langInput.value = rowLabels[lang] || '';
+      langInput.placeholder = SdI18n.t('query.config.js.condNamePlaceholder');
+      labelInputs.push(langInput);
+      langField.append(langLabel, langInput);
+      labelsRow.appendChild(langField);
+    }
+
+    bindSelect.addEventListener('change', () => {
+      const colName = bindSelect.value || '';
+      if (!colName) return;
+      const allEmpty = labelInputs.every(inp => !String(inp.value || '').trim());
+      if (!allEmpty) return;
+      syncLabelInputsToState();
+      const colMeta = columnLabels[colName];
+      if (!colMeta) return;
+      const normalized = normalizeColumnLabelEntry(colName, colMeta);
+      let filled = false;
+      for (const inp of labelInputs) {
+        const lang = normalizeLabelLangCode(inp.dataset.condLang);
+        const text = normalized.labels?.[lang] || '';
+        if (text) {
+          inp.value = text;
+          filled = true;
+        }
+      }
+      if (filled) conditionsDirty = true;
+    });
+
     tableSelect.addEventListener('change', () => {
       loadConditionSourceFields(tableSelect.value, fieldSelect, '').catch(catchHintError('queryConditionHint'));
     });
@@ -753,21 +822,30 @@ function renderQueryConditionEditor() {
     };
     methodSelect.addEventListener("change", updateMethod);
     updateMethod();
-    wrap.append(nameLabel, nameInput, methodLabel, methodSelect, tableLabel, tableSelect, fieldLabel, fieldSelect, bindLabel, bindSelect, removeButton);
-    host.appendChild(wrap);
+    configRow.append(methodLabel, methodSelect, tableLabel, tableSelect, fieldLabel, fieldSelect, bindLabel, bindSelect, removeButton);
+    itemWrap.append(configRow, labelsRow);
+    host.appendChild(itemWrap);
     loadConditionSourceFields(row.source_table || '', fieldSelect, row.source_field || '')
       .catch(catchHintError('queryConditionHint'));
   });
 }
 
 function cloneConditionRows(rows) {
-  return (Array.isArray(rows) ? rows : []).map(item => ({
-    method: item.method || 'eq',
-    name: item.name || '',
-    source_table: item.source_table || '',
-    source_field: item.source_field || '',
-    bind_field: item.bind_field || '',
-  }));
+  return (Array.isArray(rows) ? rows : []).map(item => {
+    const name = item.name || '';
+    const labels = normalizeConditionLabels(item.labels, name);
+    const cloned = {
+      method: item.method || 'eq',
+      name,
+      source_table: item.source_table || '',
+      source_field: item.source_field || '',
+      bind_field: item.bind_field || '',
+    };
+    if (Object.keys(labels).length > 0) {
+      cloned.labels = labels;
+    }
+    return cloned;
+  });
 }
 
 function resolveProfileConditions(viewName, group) {
@@ -830,6 +908,11 @@ async function showQueryConditionsForGroup(group) {
   const viewName = document.getElementById('editViewName').value || LOCKED_GROUP_VIEW;
   const resolved = resolveProfileConditions(viewName, group);
   queryConditionRows = resolved.conditions;
+  const mergedLangs = deriveActiveLabelLangs(columnLabels, activeLabelLangs, queryConditionRows);
+  if (mergedLangs.length !== activeLabelLangs.length) {
+    activeLabelLangs = mergedLangs;
+    renderLabelTable();
+  }
   conditionsDirty = false;
   loadedConditionGroup = group;
   renderQueryConditionEditor();
@@ -1438,7 +1521,7 @@ function normalizeColumnLabelEntry(name, raw) {
   };
 }
 
-function deriveActiveLabelLangs(labelsByColumn, preferredLangs) {
+function deriveActiveLabelLangs(labelsByColumn, preferredLangs, conditionRows) {
   const extraSet = new Set();
   if (Array.isArray(preferredLangs)) {
     for (const lang of preferredLangs) {
@@ -1449,6 +1532,17 @@ function deriveActiveLabelLangs(labelsByColumn, preferredLangs) {
   if (labelsByColumn && typeof labelsByColumn === 'object') {
     for (const entry of Object.values(labelsByColumn)) {
       const map = entry?.labels && typeof entry.labels === 'object' ? entry.labels : {};
+      for (const [k, v] of Object.entries(map)) {
+        const norm = normalizeLabelLangCode(k);
+        if (norm && !BASE_LABEL_LANGS.includes(norm) && String(v || '').trim()) {
+          extraSet.add(norm);
+        }
+      }
+    }
+  }
+  if (Array.isArray(conditionRows)) {
+    for (const row of conditionRows) {
+      const map = row?.labels && typeof row.labels === 'object' ? row.labels : {};
       for (const [k, v] of Object.entries(map)) {
         const norm = normalizeLabelLangCode(k);
         if (norm && !BASE_LABEL_LANGS.includes(norm) && String(v || '').trim()) {
@@ -1508,9 +1602,11 @@ function addLabelLanguageColumn() {
   const lang = normalizeLabelLangCode(select.value);
   if (!lang || activeLabelLangs.includes(lang)) return;
   syncLabelInputsToState();
+  readConditionRowsFromDom();
   activeLabelLangs.push(lang);
   select.value = '';
   renderLabelTable();
+  if (queryConditionRows.length) renderQueryConditionEditor();
   saveConfigPageState();
 }
 
@@ -1518,13 +1614,23 @@ function removeLabelLanguageColumn(lang) {
   const norm = normalizeLabelLangCode(lang);
   if (!norm || BASE_LABEL_LANGS.includes(norm)) return;
   syncLabelInputsToState();
+  readConditionRowsFromDom();
   activeLabelLangs = activeLabelLangs.filter(item => item !== norm);
   for (const name of Object.keys(columnLabels)) {
     if (columnLabels[name]?.labels) {
       delete columnLabels[name].labels[norm];
     }
   }
+  let condChanged = false;
+  for (const row of queryConditionRows) {
+    if (row?.labels && Object.prototype.hasOwnProperty.call(row.labels, norm)) {
+      delete row.labels[norm];
+      condChanged = true;
+    }
+  }
+  if (condChanged) conditionsDirty = true;
   renderLabelTable();
+  if (queryConditionRows.length) renderQueryConditionEditor();
   saveConfigPageState();
 }
 

@@ -186,6 +186,46 @@ def main() -> None:
     assert dict_conditions[0]["name"] == "报警状态", dict_conditions
     assert dict_conditions[1]["name"] == "批次号", dict_conditions
 
+    # 多语言查询条件归一化、持久化与字典表多语言继承
+    multilingual = ConfigManager.normalize_query_conditions(
+        [
+            {
+                "name": "",
+                "labels": {"zh": "批次号", "en-US": "Batch No", "ja": "バッチ番号"},
+                "source_table": "dict_BatchCode",
+                "source_field": "value",
+                "bind_field": "BatchCode",
+            }
+        ]
+    )
+    assert multilingual[0]["name"] == "批次号", multilingual
+    assert multilingual[0]["labels"] == {
+        "zh-CN": "批次号",
+        "en": "Batch No",
+        "ja": "バッチ番号",
+    }, multilingual
+
+    dict_ml = ConfigManager.conditions_from_dict_tables(
+        ["BatchCode"],
+        {
+            "BatchCode": {
+                "label_zh": "批次号",
+                "label_en": "Batch No",
+                "labels": {"zh-CN": "批次号", "en": "Batch No", "de": "Chargennummer"},
+            }
+        },
+        ["dict_batchcode"],
+    )
+    assert dict_ml[0]["labels"]["en"] == "Batch No", dict_ml
+    assert dict_ml[0]["labels"]["de"] == "Chargennummer", dict_ml
+
+    static_dir = Path(__file__).resolve().parent / "app" / "static"
+    for fname in ("specialized_query.js", "query.js"):
+        src = (static_dir / fname).read_text(encoding="utf-8")
+        assert "resolveConditionLabel" in src, f"{fname} 应使用 resolveConditionLabel 解析筛选条件名称"
+    cfg_src = (static_dir / "config.js").read_text(encoding="utf-8")
+    assert "data-cond-lang" in cfg_src or "dataset.condLang" in cfg_src, "config.js 应支持查询条件多语言输入"
+
     print("query_conditions_check: all assertions passed")
 
 

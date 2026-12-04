@@ -781,3 +781,41 @@ input.opcua-node-input {
   color: #dc2626;
   background: #fef2f2;
 }
+
+.condition-item {
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  background: #f9fafb;
+}
+
+.condition-item .row {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.condition-item .row:last-child {
+  margin-bottom: 0;
+}
+
+.condition-labels-row {
+  gap: 8px 12px;
+}
+
+.condition-lang-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.condition-lang-field label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.condition-lang-field input {
+  width: 150px;
+}

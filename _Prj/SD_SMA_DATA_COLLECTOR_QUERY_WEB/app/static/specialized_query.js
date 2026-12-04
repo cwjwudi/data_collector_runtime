@@ -171,6 +171,14 @@
     }
   }
 
+  function resolveConditionLabel(item) {
+    if (!item) return "";
+    if (typeof SdI18n !== "undefined" && typeof SdI18n.resolveColumnLabel === "function") {
+      return SdI18n.resolveColumnLabel(item, item.name || "");
+    }
+    return item.name || "";
+  }
+
   async function loadQueryConditions(preferredName, preferredValue) {
     const select = document.getElementById("queryCondition");
     select.innerHTML = '';
@@ -192,7 +200,7 @@
       for (const item of currentQueryConditions) {
         const option = document.createElement("option");
         option.value = item.name;
-        option.textContent = item.name;
+        option.textContent = resolveConditionLabel(item);
         select.appendChild(option);
       }
       if (preferredName && currentQueryConditions.some((item) => item.name === preferredName)) {
@@ -524,8 +532,17 @@
     timeRangePicker?.refresh();
     updatePagerMeta();
     const condSel = document.getElementById("queryCondition");
-    if (condSel && condSel.options && condSel.options[0] && condSel.options[0].value === "") {
-      condSel.options[0].textContent = SdI18n.t('query.condition.none');
+    if (condSel && condSel.options) {
+      const condByName = new Map(currentQueryConditions.map((item) => [item.name, item]));
+      for (let i = 0; i < condSel.options.length; i += 1) {
+        const opt = condSel.options[i];
+        if (opt.value === "") {
+          opt.textContent = SdI18n.t('query.condition.none');
+        } else {
+          const item = condByName.get(opt.value);
+          if (item) opt.textContent = resolveConditionLabel(item);
+        }
+      }
     }
     const valEl = document.getElementById("queryConditionValue");
     if (valEl) {

@@ -92,7 +92,15 @@ async function loadConditionValues(preferredValue) {
   const source = data.source || {};
   document.getElementById('queryWarnings').textContent = (data.items || []).length
     ? t('query.js.conditionSource', { name: condition.name, src: `${source.table || '-'} . ${source.field || '-'}` })
-    : t('query.js.conditionEmpty', { name: condition.name });
+    : t('query.js.conditionEmpty', { name: resolveConditionLabel(condition) });
+}
+
+function resolveConditionLabel(item) {
+  if (!item) return '';
+  if (window.SdI18n && typeof window.SdI18n.resolveColumnLabel === 'function') {
+    return window.SdI18n.resolveColumnLabel(item, item.name || '');
+  }
+  return item.name || '';
 }
 
 async function reloadQueryConditions(preferredName, preferredValue) {
@@ -112,7 +120,7 @@ async function reloadQueryConditions(preferredName, preferredValue) {
         '&group=' + encodeURIComponent(group),
     );
     currentQueryConditions = Array.isArray(data.conditions) ? data.conditions : [];
-    for (const item of currentQueryConditions) appendSelectOption(select, item.name, item.name);
+    for (const item of currentQueryConditions) appendSelectOption(select, item.name, resolveConditionLabel(item));
     if (preferredName && currentQueryConditions.some(item => item.name === preferredName)) {
       select.value = preferredName;
     }
@@ -614,8 +622,17 @@ for (const [id, preset] of Object.entries(quickRangePresets)) {
 
 function refreshDynamicI18n() {
   const condSel = document.getElementById('queryCondition');
-  if (condSel && condSel.options && condSel.options[0] && condSel.options[0].value === '') {
-    condSel.options[0].textContent = t('query.condition.none');
+  if (condSel && condSel.options) {
+    const condByName = new Map(currentQueryConditions.map(item => [item.name, item]));
+    for (let i = 0; i < condSel.options.length; i += 1) {
+      const opt = condSel.options[i];
+      if (opt.value === '') {
+        opt.textContent = t('query.condition.none');
+      } else {
+        const item = condByName.get(opt.value);
+        if (item) opt.textContent = resolveConditionLabel(item);
+      }
+    }
   }
   const valEl = document.getElementById('queryConditionValue');
   if (valEl) {

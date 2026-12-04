@@ -44,14 +44,25 @@ def main() -> None:
 const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
 const nodes = [{name: '心跳', node_id: 'ns=6;s=::HeartBeat'}];
-const conditions = [{name: '报警', method: 'contains', source_table: '', source_field: '', bind_field: 'AlarmText'}];
-const row = data => ({querySelector(selector) {
-  const key = selector.match(/data-field="([^"]+)"/)[1];
-  return key in data ? {value: data[key]} : null;
-}});
-const context = vm.createContext({document: {getElementById(id) {
-  return {querySelectorAll: () => (id === 'opcuaNodeList' ? nodes : conditions).map(row)};
-}}});
+const conditions = [{name: '报警', labels: {'zh-CN': '报警', en: 'Alarm'}, method: 'contains', source_table: '', source_field: '', bind_field: 'AlarmText'}];
+const row = data => ({
+  querySelector(selector) {
+    const key = selector.match(/data-field="([^"]+)"/)[1];
+    return key in data ? {value: data[key]} : null;
+  },
+  querySelectorAll(selector) {
+    if (selector === 'input[data-cond-lang]' && data.labels) {
+      return Object.entries(data.labels).map(([lang, val]) => ({dataset: {condLang: lang}, value: val}));
+    }
+    return [];
+  },
+});
+const context = vm.createContext({
+  normalizeLabelLangCode: lang => String(lang || '').trim(),
+  document: {getElementById(id) {
+    return {querySelectorAll: () => (id === 'opcuaNodeList' ? nodes : conditions).map(row)};
+  }},
+});
 for (const [name, end] of [['syncOpcuaNodesFromDom', 'const OPCUA_NODE_INPUT'], ['readConditionRowsFromDom', 'function fillConditionSelect']]) {
  const start = source.indexOf('function ' + name + '(');
  vm.runInContext(source.slice(start, source.indexOf(end, start)), context);

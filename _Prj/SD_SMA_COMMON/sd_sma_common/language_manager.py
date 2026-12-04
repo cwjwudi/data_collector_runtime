@@ -59,15 +59,15 @@ class LanguagePreset:
 
 LANGUAGE_PRESETS: tuple[LanguagePreset, ...] = (
     LanguagePreset(0, "zh-CN", "简体中文", "Simplified Chinese", "YYYY/MM/DD"),
-    LanguagePreset(1, "en", "English", "English", "MM/DD/YYYY"),
+    LanguagePreset(1, "en", "English", "English", "YYYY/MM/DD"),
     LanguagePreset(2, "ja", "日本語", "Japanese", "YYYY/MM/DD"),
     LanguagePreset(3, "ko", "한국어", "Korean", "YYYY/MM/DD"),
-    LanguagePreset(4, "de", "Deutsch", "German", "DD/MM/YYYY"),
-    LanguagePreset(5, "fr", "Français", "French", "DD/MM/YYYY"),
-    LanguagePreset(6, "es", "Español", "Spanish", "DD/MM/YYYY"),
-    LanguagePreset(7, "pt", "Português", "Portuguese", "DD/MM/YYYY"),
-    LanguagePreset(8, "ru", "Русский", "Russian", "DD/MM/YYYY"),
-    LanguagePreset(9, "it", "Italiano", "Italian", "DD/MM/YYYY"),
+    LanguagePreset(4, "de", "Deutsch", "German", "YYYY/MM/DD"),
+    LanguagePreset(5, "fr", "Français", "French", "YYYY/MM/DD"),
+    LanguagePreset(6, "es", "Español", "Spanish", "YYYY/MM/DD"),
+    LanguagePreset(7, "pt", "Português", "Portuguese", "YYYY/MM/DD"),
+    LanguagePreset(8, "ru", "Русский", "Russian", "YYYY/MM/DD"),
+    LanguagePreset(9, "it", "Italiano", "Italian", "YYYY/MM/DD"),
 )
 
 DEFAULT_PRESET: LanguagePreset = LANGUAGE_PRESETS[0]
@@ -414,9 +414,12 @@ class LanguageStateStore:
                 with self.path.open("r", encoding="utf-8") as fh:
                     raw = json.load(fh)
                 if isinstance(raw, dict) and "lang" in raw and "date_format" in raw:
+                    preset = PRESETS_BY_LANG.get(str(raw.get("lang", "")), DEFAULT_PRESET)
+                    normalized = dict(raw)
+                    normalized["date_format"] = preset.date_format
                     self._cache_sig = sig
-                    self._cache_data = raw
-                    return dict(raw)
+                    self._cache_data = normalized
+                    return dict(normalized)
             except (OSError, json.JSONDecodeError):
                 self._cache_sig = None
                 self._cache_data = None
@@ -445,6 +448,8 @@ class LanguageStateStore:
 
             next_rev = int(existing.get("revision", 0)) + 1 if existing is not None else 1
             payload = dict(state)
+            preset = PRESETS_BY_LANG.get(str(payload.get("lang", "")), DEFAULT_PRESET)
+            payload["date_format"] = preset.date_format
             payload["version"] = 1
             payload["revision"] = next_rev
             payload["updated_at"] = _utc_now_iso()
@@ -459,13 +464,15 @@ class LanguageStateStore:
 
 
 def to_public_i18n_state(state: Mapping[str, Any]) -> dict[str, Any]:
+    lang = str(state.get("lang", DEFAULT_PRESET.lang))
+    preset = PRESETS_BY_LANG.get(lang, DEFAULT_PRESET)
     return {
         "revision": int(state.get("revision", 0)),
         "mode": str(state.get("mode", "manual")),
-        "lang": str(state.get("lang", DEFAULT_PRESET.lang)),
-        "ui_lang": str(state.get("ui_lang", resolve_ui_lang(str(state.get("lang", DEFAULT_PRESET.lang))))),
+        "lang": lang,
+        "ui_lang": str(state.get("ui_lang", resolve_ui_lang(lang))),
         "code_int": int(state.get("code_int", DEFAULT_PRESET.code_int)),
-        "date_format": str(state.get("date_format", DEFAULT_PRESET.date_format)),
+        "date_format": preset.date_format,
         "source": str(state.get("source", "default")),
         "opcua_connected": bool(state.get("opcua_connected", False)),
         "updated_at": str(state.get("updated_at", "")),
