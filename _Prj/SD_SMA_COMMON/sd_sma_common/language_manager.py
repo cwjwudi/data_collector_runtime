@@ -59,15 +59,15 @@ class LanguagePreset:
 
 LANGUAGE_PRESETS: tuple[LanguagePreset, ...] = (
     LanguagePreset(0, "zh-CN", "简体中文", "Simplified Chinese", "YYYY/MM/DD"),
-    LanguagePreset(1, "en", "English", "English", "YYYY/MM/DD"),
+    LanguagePreset(1, "en", "English", "English", "DD/MM/YYYY"),
     LanguagePreset(2, "ja", "日本語", "Japanese", "YYYY/MM/DD"),
     LanguagePreset(3, "ko", "한국어", "Korean", "YYYY/MM/DD"),
-    LanguagePreset(4, "de", "Deutsch", "German", "YYYY/MM/DD"),
-    LanguagePreset(5, "fr", "Français", "French", "YYYY/MM/DD"),
-    LanguagePreset(6, "es", "Español", "Spanish", "YYYY/MM/DD"),
-    LanguagePreset(7, "pt", "Português", "Portuguese", "YYYY/MM/DD"),
-    LanguagePreset(8, "ru", "Русский", "Russian", "YYYY/MM/DD"),
-    LanguagePreset(9, "it", "Italiano", "Italian", "YYYY/MM/DD"),
+    LanguagePreset(4, "de", "Deutsch", "German", "DD/MM/YYYY"),
+    LanguagePreset(5, "fr", "Français", "French", "DD/MM/YYYY"),
+    LanguagePreset(6, "es", "Español", "Spanish", "DD/MM/YYYY"),
+    LanguagePreset(7, "pt", "Português", "Portuguese", "DD/MM/YYYY"),
+    LanguagePreset(8, "ru", "Русский", "Russian", "DD/MM/YYYY"),
+    LanguagePreset(9, "it", "Italiano", "Italian", "DD/MM/YYYY"),
 )
 
 DEFAULT_PRESET: LanguagePreset = LANGUAGE_PRESETS[0]

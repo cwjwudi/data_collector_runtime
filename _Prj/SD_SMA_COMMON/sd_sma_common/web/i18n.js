@@ -43,15 +43,15 @@
 
   var DATE_FORMATS_BY_LANG = {
     'zh-CN': 'YYYY/MM/DD',
-    en: 'YYYY/MM/DD',
+    en: 'DD/MM/YYYY',
     ja: 'YYYY/MM/DD',
     ko: 'YYYY/MM/DD',
-    de: 'YYYY/MM/DD',
-    fr: 'YYYY/MM/DD',
-    es: 'YYYY/MM/DD',
-    pt: 'YYYY/MM/DD',
-    ru: 'YYYY/MM/DD',
-    it: 'YYYY/MM/DD',
+    de: 'DD/MM/YYYY',
+    fr: 'DD/MM/YYYY',
+    es: 'DD/MM/YYYY',
+    pt: 'DD/MM/YYYY',
+    ru: 'DD/MM/YYYY',
+    it: 'DD/MM/YYYY',
   };
 
   var currentLang = DEFAULT_LANG;
