@@ -5,7 +5,7 @@
   #error OutputDir must be supplied by build_installer_package.ps1
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.1.1"
+  #define AppVersion "1.1.2"
 #endif
 #ifndef VCRuntimeVersion
   #error VCRuntimeVersion must be supplied by build_installer_package.ps1

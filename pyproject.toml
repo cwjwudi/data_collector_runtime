@@ -1,6 +1,6 @@
 [project]
 name = "sd-sma-runtime"
-version = "1.1.1"
+version = "1.1.2"
 description = "Independent SD SMA launcher runtime"
 requires-python = ">=3.10,<3.13"
 dependencies = [
