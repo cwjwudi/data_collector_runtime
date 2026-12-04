@@ -36,12 +36,20 @@ def main():
         original = config.read_bytes()
         subprocess.run(command, check=True, capture_output=True, env=env)
         updated = json.loads(config.read_text())
-        assert updated == dict(old, managed_database=dict(defaults['managed_database'], configuration_required=True))
+        assert updated == dict(
+            old,
+            required_imports=defaults['required_imports'],
+            managed_database=dict(defaults['managed_database'], configuration_required=True),
+        )
         assert (data / 'backups/standard-upgrade/launcher_config.json').read_bytes() == original
         assert (data / 'backups/standard-upgrade/launcher_security.json').read_bytes() == security.read_bytes()
         upgraded = config.read_bytes()
         subprocess.run(command, check=True, capture_output=True, env=env)
         assert config.read_bytes() == upgraded
+        stale = dict(updated, required_imports=defaults['required_imports'] + [{'package': 'opcua', 'import': 'opcua'}])
+        config.write_text(json.dumps(stale), encoding='utf-8')
+        subprocess.run(command, check=True, capture_output=True, env=env)
+        assert json.loads(config.read_text())['required_imports'] == defaults['required_imports']
         store = LauncherSecurityStore(security, database_configuration_required=True,
                                       managed_loader=lambda: (_ for _ in ()).throw(AssertionError('used old/default database')))
         assert store.database_configuration_required and not store.load_error
